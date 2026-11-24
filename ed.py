@@ -41,22 +41,6 @@ from representation import TrivialGroup
 _twod = importlib.import_module('geometry.2dsym')
 
 
-def _element_of(perm, local) -> tuple:
-    '''
-    What identifies a point-group element of a model.
-
-    Args:
-        perm: the permutation of the sites.
-        local: the monomial local action per species, as ``(perm, phases)``.
-    Returns:
-        A hashable value: the permutation and the local action, rounded so that two
-        operations that differ only by the last digit of a cosine are one element.
-    '''
-    return (tuple(perm.perm),
-            tuple(sorted((species, tuple(np.round(p, 8)), tuple(np.round(phase, 8)))
-                         for species, (p, phase) in local.items())))
-
-
 # key of a sector: (momentum label, little-group irrep, spin-flip parity)
 SectorKey = tuple[tuple[int, ...], Optional[str], Optional[int]]
 
@@ -199,29 +183,9 @@ class Model:
                 raise ValueError(f"orbital_mixing names species that do not occur: {sorted(unknown)}.")
 
         # ── point-group actions: geometry -> permutation of the basis ───
-        self.actions, self.site_perms, self.local = self._read_point_group(orbital_mixing)
-        self.hilbert: list[MonomialAction] = [
-            MonomialAction(perm, self.species, local)
-            for perm, local in zip(self.site_perms, self.local)]
-        self._check_closed()
-        self.couplings: list[Coupling] = []
-
-    def _read_point_group(self, orbital_mixing):
-        '''
-        The point group, read as a site permutation and a local action each.
-
-        Args:
-            orbital_mixing: per species, the local action of a rotation on that
-                species' orbitals, or None.
-        Returns:
-            ``(actions, site_perms, local)``: the elements as lattice actions, the
-            permutations of the sites they induce, and the monomial local action per
-            species.
-        Raises:
-            ValueError: if an element does not map the lattice onto itself, or if its
-                local action is not monomial.
-        '''
-        actions, site_perms, local_actions = [], [], []
+        self.actions: list[AffineAction] = []
+        self.site_perms: list[Permutation] = []
+        self.local: list[dict[str, tuple[np.ndarray, np.ndarray]]] = []
         for op in self.point_group:
             # an element is a bare rotation about the origin, or a full affine
             # action -- which is how a glide or a screw enters
@@ -233,22 +197,24 @@ class Model:
             # two operations are the same element only when both the permutation and
             # the local action agree: on a small torus a rotation and a translation
             # can move the sites alike and act differently on the orbitals
-            if _element_of(perm, local) in {_element_of(p, l)
-                                            for p, l in zip(site_perms, local_actions)}:
+            def element_of(perm, local):
+                return (tuple(perm.perm),
+                        tuple(sorted((species, tuple(np.round(p, 8)),
+                                      tuple(np.round(phase, 8)))
+                                     for species, (p, phase) in local.items())))
+            if element_of(perm, local) in {element_of(p, l)
+                                           for p, l in zip(self.site_perms, self.local)}:
                 continue
-            actions.append(action)
-            site_perms.append(perm)
-            local_actions.append(local)
-        return actions, site_perms, local_actions
+            self.actions.append(action)
+            self.site_perms.append(perm)
+            self.local.append(local)
 
-    def _check_closed(self) -> None:
-        '''
-        Refuse a point group whose site permutations are not closed.
+        self.hilbert: list[MonomialAction] = [
+            MonomialAction(perm, self.species, local)
+            for perm, local in zip(self.site_perms, self.local)]
 
-        Raises:
-            ValueError: if the product of two of its operations is not one of them.
-            Integer permutations, so the comparison is exact.
-        '''
+        # the site permutations must be closed, otherwise this is not a group; they
+        # are integer permutations, so the comparison is exact
         perms = {tuple(p.perm) for p in self.site_perms}
         for first in self.site_perms:
             for second in self.site_perms:
@@ -258,6 +224,8 @@ class Model:
                         f"its operations is not in the set ({len(self.site_perms)} "
                         "distinct operations). Complete the group before building the "
                         "model.")
+
+        self.couplings: list[Coupling] = []
 
     # ── geometry facade: the data lives on self.lattice ─────────────────
     # these are delegations, not copies, so there is one source of truth
@@ -534,44 +502,24 @@ class Model:
             if one_per_star and tuple(k) != tuple(min(_star(self, k))):
                 continue                      # one momentum per star
             little, coset_reps = self.little_group(k)
+            little_ops = list(little)
             for alpha in little.all_irrps():
-                characters = self._induced_character(k, alpha, little, coset_reps, rotations)
+                characters = np.zeros(len(self.tr_group) * len(rotations), dtype=complex)
+                for i, t in enumerate(self.tr_group):
+                    t_vec = self.tr_group.translation_vector(t)
+                    for j, r in enumerate(rotations):
+                        value = 0j
+                        for gamma in coset_reps:
+                            # the rotated translation is again a translation, and its
+                            # momentum weight is what the induction multiplies in
+                            weight = np.exp(1j * (self.tr_group.momentum_vector(
+                                k, self.bz_cellvectors) @ (gamma @ t_vec)))
+                            conjugated = gamma @ r @ np.linalg.inv(gamma)
+                            if any(np.allclose(conjugated, h) for h in little_ops):
+                                value += weight * little.character(alpha, conjugated)
+                        characters[i * len(rotations) + j] = value
                 out[(tuple(k), alpha)] = (len(coset_reps) * little.irrep_dim(alpha), characters)
         return out
-
-    def _induced_character(self, k, alpha, little, coset_reps, rotations) -> NDArray[np.complex128]:
-        '''
-        The induced character of one sector, element by element.
-
-        Args:
-            k: the momentum label.
-            alpha: the irrep of the little group.
-            little: the little group.
-            coset_reps: representatives of its right cosets in the point group.
-            rotations: the operations of the point group.
-        Returns:
-            The character of ``(k, alpha)`` on every element ``(t, r)``, indexed by
-            ``translation * |G_pt| + rotation``.
-
-        The formula is ``sum_gamma chi_k(gamma t) chi~_alpha(gamma r gamma^-1)``:
-        the induction sums over the cosets, the momentum enters through the character
-        of the rotated translation, and the little group's character is extended by
-        zero outside the little group.
-        '''
-        little_ops = list(little)
-        characters = np.zeros(len(self.tr_group) * len(rotations), dtype=complex)
-        for i, t in enumerate(self.tr_group):
-            t_vec = self.tr_group.translation_vector(t)
-            for j, r in enumerate(rotations):
-                value = 0j
-                for gamma in coset_reps:
-                    weight = np.exp(1j * (self.tr_group.momentum_vector(
-                        k, self.bz_cellvectors) @ (gamma @ t_vec)))
-                    conjugated = gamma @ r @ np.linalg.inv(gamma)
-                    if any(np.allclose(conjugated, h) for h in little_ops):
-                        value += weight * little.character(alpha, conjugated)
-                characters[i * len(rotations) + j] = value
-        return characters
 
     def check_symmetry(self) -> None:
         '''
