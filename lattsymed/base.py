@@ -100,7 +100,7 @@ class PointGroup(ABC):
         '''The identity operation of the group.'''
         for op in self:
             arr = np.asarray(op, dtype=float)
-            if arr.ndim == 0 or np.allclose(arr, np.eye(arr.shape[0])):
+            if np.allclose(arr, np.eye(arr.shape[0])):
                 return arr
         raise ValueError("The group does not contain the identity operation.")
 

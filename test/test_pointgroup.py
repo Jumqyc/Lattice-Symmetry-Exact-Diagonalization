@@ -27,7 +27,7 @@ import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import importlib
+from itertools import product
 
 import numpy as np
 
@@ -480,7 +480,7 @@ def test_orbital_mixing(tol: float = 1e-9, verbose: bool = True) -> bool:
     # group law: U(a) U(b) = U(ab) on the computational basis
     pairs_ok = True
     probe = [states[0], states[len(states) // 3], states[-1]]
-    for a, b in zip(model.actions, model.actions):
+    for a, b in product(model.actions, model.actions):
         composed = a @ b
         ua, ub = model._action_for(a.rotation), model._action_for(b.rotation)
         uab = model._action_for(composed.rotation)

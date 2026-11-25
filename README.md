@@ -49,7 +49,8 @@ A sector is a pair (momentum, little-group irrep); `SectorSpec` carries its indu
 character on every element of the lattice group together with the two factors the
 projection applies -- the momentum character on the translations and the little
 group's on its own elements.  At 4x4 half filling the two modes above take 0.92 s and
-12.35 s, and the block mode is what a lattice that fits should use.
+12.35 s on this machine (sixteen threads), and the block mode is what a lattice that
+fits should use.
 
 ## Setup
 
@@ -59,11 +60,12 @@ uv pip install -r requirements.txt
 .venv/bin/python cpp/build.py
 ```
 
-`Model.build_sectors` runs on the kernel through `lattsymed/_kernel.py`.  The momentum
-sectors are independent, so they are spread over threads (`kernel.workers`, one
-per core by default, capped by `kernel.memory_budget` because each thread holds a
-scratch of the size of the basis); the kernel releases the interpreter lock while
-it walks the Hilbert space, so these are real threads and not a formality.  The tests take
+`Model.build_sectors` runs on the kernel through `lattsymed/_kernel.py`.  Sectors are
+independent, so the work inside one of them is spread over threads -- the count is the
+`threads=` argument of `spectra`, where 0 means one per core, and the kernel itself
+decides whether a phase has enough work to be worth spreading.  The kernel releases the
+interpreter lock while it walks the Hilbert space, so these are real threads and not a
+formality.  The tests take
 their oracle from `test/reference.py`, which writes the computational basis out
 with `itertools` and assembles the Hamiltonian densely straight from the
 couplings: dense matrices live there and nowhere else.

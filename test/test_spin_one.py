@@ -11,7 +11,6 @@ state sits in the totally symmetric sector at zero momentum.
 
 from __future__ import annotations
 
-import importlib
 import os
 import sys
 
@@ -122,7 +121,10 @@ def test_ring(length: int = 6) -> bool:
         grounds.append((key, float(values[0]),
                         float(np.vdot(state, squared @ state).real / np.vdot(state, state).real)))
     unique = len(grounds) == 1
-    key, energy, spin = grounds[0] if grounds else ((None, None, None), 0.0, 0.0)[1:]
+    if not grounds:
+        print(f"  FAIL  {label}: no ground state found")
+        return False
+    key, energy, spin = grounds[0]
     symmetric = str(key[0]) == '(0, 0)' and str(key[1]).startswith('A1')
     ok = complete and unique and abs(energy) < 1e-9 and abs(spin) < 1e-9 and symmetric
 

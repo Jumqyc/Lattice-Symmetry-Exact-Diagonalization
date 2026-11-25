@@ -127,11 +127,10 @@ class Model:
                 None.  An element is either a bare ``(d, d)`` rotation about the
                 origin, or a full ``LatticeAction`` -- the latter is how a glide
                 plane or a screw axis enters, since those are a rotation plus a
-                fractional translation.  Any list of such operations can be
-                handed in as it stands: the model asks
-                :func:`lattsymed.geometry.twod.group_of` for the group they form, which is
-                also how the little groups are built, since they are subgroups
-                rather than one of the named groups.
+                fractional translation.  A list of such rotations is wrapped through
+                :func:`lattsymed.geometry.twod.group_of`, which is also how the little
+                groups are built; a bare list of affine actions is not a point group
+                here, because the character tables are read off rotation matrices.
             MAX_EXTENSION: half-width of the periodically extended copy kept
                 for plotting.
             orbital_mixing: per species, the local action of a rotation on that
@@ -159,7 +158,9 @@ class Model:
             raise ValueError(f"local_charge must have one entry per local state ({phys_dim}).")
         self.lattice = Lattice(supercell_info, cell_info, MAX_EXTENSION)
         self.spatial_dim = self.lattice.spatial_dim
-        self.point_group = TrivialGroup() if point_group is None else point_group
+        self.point_group = (TrivialGroup() if point_group is None
+                            else _twod.group_of(point_group)
+                            if _is_matrix_list(point_group) else point_group)
 
         # ── translation group and its elementary site permutations ──────
         self.tr_group = TranslationGroup(tuple(int(n) for n in self.lattice.Nvec),
@@ -745,6 +746,22 @@ class Coupling:
         sites_str = str(self.sites)
         return (f"Coupling(phys_dim={self.phys_dim}, sites={sites_str}, "
                 f"terms={n_terms})")
+
+def _is_matrix_list(operations) -> bool:
+    '''
+    Whether a point group was handed in as a list of rotation matrices.
+
+    Args:
+        operations: the ``point_group`` argument of :class:`Model`.
+    Returns:
+        True for a list or tuple whose elements are plain matrices, which is what
+        :func:`lattsymed.geometry.twod.group_of` can name; a list of affine actions is
+        left alone, since the character tables are read off rotation matrices.
+    '''
+    if not isinstance(operations, (list, tuple)) or not operations:
+        return False
+    return all(not isinstance(op, LatticeAction) for op in operations)
+
 
 def _star(model: 'Model', k: tuple) -> set:
     '''

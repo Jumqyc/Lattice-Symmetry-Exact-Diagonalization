@@ -33,11 +33,6 @@ from .representation import _right_coset_representatives, _unique_ops
 # positions are compared after rounding to this many decimals; a symmetry
 # operation maps a site onto another site only up to a supercell-lattice vector
 _POS_TOL_DIGITS = 8
-# a position is on a lattice site if its coordinates are integral to this
-# tolerance (in units of the supercell vectors)
-_POS_TOL = 1e-6
-
-
 class TranslationGroup:
     '''
     Translation group  G_tr = Z_{N1} × … × Z_{Nd}.
@@ -105,8 +100,6 @@ def label_action(op: np.ndarray, supercell_vectors: np.ndarray) -> np.ndarray:
     '''
     arr = np.asarray(op, dtype=float)
     cell = np.asarray(supercell_vectors, dtype=float)
-    if arr.ndim == 0:
-        return np.eye(cell.shape[0], dtype=int)
     M = ((arr @ cell.T).T @ np.linalg.inv(cell)).T
     if not np.allclose(M, np.rint(M), atol=1e-8):
         raise ValueError(
@@ -341,8 +334,6 @@ class AffineAction(LatticeAction):
             ValueError: if *op* does not have the expected shape.
         '''
         arr = np.asarray(op, dtype=float)
-        if arr.ndim == 0:
-            return AffineAction(np.eye(spatial_dim), np.zeros(spatial_dim))
         if arr.shape != (spatial_dim, spatial_dim):
             raise ValueError(
                 f"Transformation matrix must be of shape ({spatial_dim}, {spatial_dim}), "
