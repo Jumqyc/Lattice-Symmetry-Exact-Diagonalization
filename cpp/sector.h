@@ -144,9 +144,11 @@ std::vector<Complex> sector_apply(const Basis& basis, const std::vector<Coupling
  * @param characters the character of the momentum at every translation.
  * @detail The action of a little-group element on the *orbits*: the label a state
  *         belongs to is taken to the label its image belongs to, with the phase the
- *         action gives it.  The phase is the same for every state of an orbit,
- *         because the action commutes with translations, so one entry per orbit is
- *         enough -- and with it the little-group projection needs no basis matrix.
+ *         action gives it, times the character of the translation that reaches the
+ *         image -- which the sector's placement word already records, so the factor
+ *         is a lookup.  One entry per orbit is enough, because the action commutes
+ *         with translations, and with it the little-group projection needs no basis
+ *         matrix.
  * @short One little-group element acting on the orbit labels.
  */
 PhasedPermutation action_on_orbits(const Basis& basis, const SectorMap& sector,
