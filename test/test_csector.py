@@ -64,7 +64,7 @@ def heisenberg(N, point_group, a1=A1, a2=A2) -> Model:
 def cxx_basis(model: Model, sztot) -> '_edkern.Basis':
     '''The basis of the model in the kernel's representation.'''
     return _edkern.Basis(model.size_of_unit_cell, model.physical_dim,
-                         list(model.local_charge), -1 if sztot is None else sztot)
+                         list(model.local_charge), sztot)
 
 
 def cxx_couplings(model: Model) -> list:

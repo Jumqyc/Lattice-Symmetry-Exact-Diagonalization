@@ -56,7 +56,7 @@ def basis_of(model: 'Model', sztot: Optional[int]):
     '''
     require()
     return _ext.Basis(model.size_of_unit_cell, model.physical_dim,
-                         list(model.local_charge), -1 if sztot is None else sztot)
+                         list(model.local_charge), sztot)
 
 
 def coupling_terms(model: 'Model') -> list:
@@ -144,11 +144,7 @@ def hilbert_index(model: 'Model', op) -> int:
     Raises:
         ValueError: if the operation is not part of the model.
     '''
-    arr = np.asarray(op, dtype=float)
-    for index, action in enumerate(model.actions):
-        if np.allclose(action.rotation, arr):
-            return index
-    raise ValueError('the operation is not part of the model')
+    return model._action_index(op)
 
 
 

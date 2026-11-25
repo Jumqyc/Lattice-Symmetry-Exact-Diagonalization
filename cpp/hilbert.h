@@ -3,6 +3,7 @@
 #include <complex>
 #include <cstdint>
 #include <vector>
+#include <optional>
 
 #include "base_types.h"
 
@@ -25,7 +26,9 @@ public:
      * @param sites number of sites.
      * @param local_dim dimension of the local space (the same for every site).
      * @param charge charge of every local state, used to select the sector.
-     * @param sztot if not negative, keep only states whose charges sum to it.
+     * @param sztot the total charge to keep, or ``std::nullopt`` for the whole
+     *        space; the charges may be negative, so a number cannot stand in for
+     *        "no sector"
      * @param with_table build the bit vector when it fits, so the index is read
      *        instead of counted; false forces the counting path, which is what
      *        the two representations are compared with
@@ -34,8 +37,8 @@ public:
      *         states times the local dimension, not ``local_dim^sites``.
      * @short Enumerate the basis.
      */
-    Basis(int sites, int local_dim, std::vector<int> charge, int sztot = -1,
-          bool with_table = true);
+    Basis(int sites, int local_dim, std::vector<int> charge,
+          std::optional<int> sztot = std::nullopt, bool with_table = true);
 
     int size() const { return static_cast<int>(states_.size()); }
     int sites() const { return sites_; }

@@ -181,6 +181,8 @@ class Model:
         # ── point-group actions: geometry -> permutation of the basis ───
         self.actions: list[AffineAction] = []
         self.site_perms: list[Permutation] = []
+        #: for every element of the group, the index of the action that stands for it
+        self._representative: list[int] = []
         self.local: list[dict[str, tuple[np.ndarray, np.ndarray]]] = []
         for op in self.point_group:
             # an element is a bare rotation about the origin, or a full affine
@@ -198,9 +200,20 @@ class Model:
                         tuple(sorted((species, tuple(np.round(p, 8)),
                                       tuple(np.round(phase, 8)))
                                      for species, (p, phase) in local.items())))
-            if element_of(perm, local) in {element_of(p, l)
-                                           for p, l in zip(self.site_perms, self.local)}:
+            # Two operations are the same action only when both the permutation and
+            # the local action agree -- on a small torus distinct rotations can act
+            # alike.  The first of them keeps the action, and every later element of
+            # the group is recorded as pointing at it, so the group keeps its own
+            # size for the character tables while the action stays one per distinct
+            # mapping.
+            same = next((index for index, (other_perm, other_local)
+                         in enumerate(zip(self.site_perms, self.local))
+                         if element_of(other_perm, other_local) == element_of(perm, local)),
+                        None)
+            if same is not None:
+                self._representative.append(same)
                 continue
+            self._representative.append(len(self.actions))
             self.actions.append(action)
             self.site_perms.append(perm)
             self.local.append(local)
@@ -261,6 +274,10 @@ class Model:
     def add_coupling(self,
                      coupling: Coupling
                      ):
+        if coupling.phys_dim != self.physical_dim:
+            raise ValueError(
+                f"the coupling acts on a local space of dimension {coupling.phys_dim}, "
+                f"the model on one of dimension {self.physical_dim}")
         if min(coupling.sites) < 0 or max(coupling.sites) >= self.lattice.size_of_unit_cell:
             raise ValueError(f"Coupling sites {coupling.sites} are out of bounds for unit cell size {self.lattice.size_of_unit_cell}.")
 
@@ -403,7 +420,11 @@ class Model:
 
         Args:
             sztot: If given, work in the sector ``sum(state) == sztot``.
-            count: how many levels per sector.
+            count: how many values per sector.  The recurrence resolves one copy of a
+                degenerate level per cycle, so a level that appears several times in
+                the sector contributes fewer copies than its multiplicity and the
+                list may include higher levels to fill ``count``; for the lowest
+                level alone this is exact.
             spin_flip: If True, also resolve the spin-flip parity.
             threads: workers for the kernels; 0 means one per core.
             cache: If True, build each sector's block once and diagonalize it; if
@@ -462,7 +483,7 @@ class Model:
                 spec = SectorSpec(key=(k, alpha, parity), dim=len(cosets) * little.irrep_dim(alpha),
                                   characters=full, translation_characters=translations,
                                   little_characters=little_characters)
-                yield spec if parity is None else spec
+                yield spec
 
     def sector_characters(self, one_per_star: bool = True
                            ) -> dict[tuple, tuple[int, NDArray[np.complex128]]]:
@@ -564,13 +585,24 @@ class Model:
         Raises:
             ValueError: if the operation is not part of the model's group.
         '''
+        return self.hilbert[self._action_index(op)]
+
+    def _action_index(self, op) -> int:
+        '''
+        The index under which the action of one point-group element is kept.
+
+        Args:
+            op: an operation of ``self.point_group``.
+        Returns:
+            The index into ``self.actions`` and ``self.hilbert``, which is the first
+            element of the group that acts the same way on this lattice.
+        Raises:
+            ValueError: if the operation is not part of the model's group.
+        '''
         arr = np.asarray(op, dtype=float)
-        if arr.ndim == 0:
-            return MonomialAction(Permutation(np.arange(self.lattice.size_of_unit_cell)),
-                                  self.species, {})
-        for action, hilbert in zip(self.actions, self.hilbert):
-            if np.allclose(action.rotation, arr):
-                return hilbert
+        for position, element in enumerate(self.point_group):
+            if np.allclose(np.asarray(element, dtype=float), arr):
+                return self._representative[position]
         raise ValueError(f"Operation {arr.tolist()} not found in the point group.")
 
 class Coupling:

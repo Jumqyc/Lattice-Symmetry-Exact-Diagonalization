@@ -23,10 +23,11 @@ constexpr std::uint64_t kBitsetLimit = 1ull << 29;
 
 }  // namespace
 
-Basis::Basis(int sites, int local_dim, std::vector<int> charge, int sztot, bool with_table)
+Basis::Basis(int sites, int local_dim, std::vector<int> charge,
+             std::optional<int> sztot, bool with_table)
     : sites_(sites), local_dim_(local_dim), charge_(std::move(charge))
 {
-    if (sites_ <= 0) throw std::invalid_argument("the lattice has no sites");
+    if (sites_ <= 0) throw std::invalid_argument("the number of sites must be positive");
     if (local_dim_ <= 0) throw std::invalid_argument("the local dimension must be positive");
     if (static_cast<int>(charge_.size()) != local_dim_)
         throw std::invalid_argument("one charge per local state is required");
@@ -36,38 +37,42 @@ Basis::Basis(int sites, int local_dim, std::vector<int> charge, int sztot, bool 
         throw std::invalid_argument(
             "a packed state does not fit in 64 bits for this lattice; the packing has to be "
             "extended to several words first");
-    if (sztot >= 0) {
-        int total = 0;
-        for (int i = 0; i < sites_; ++i) {
-            int best = charge_[0];
-            for (int v = 1; v < local_dim_; ++v) best = std::max(best, charge_[v]);
-            total += best;
-        }
-        if (sztot > total)
+    sztot_ = sztot.value_or(0);
+    constrained_ = sztot.has_value();
+    // the counting table says how many completions a prefix has, so it is what the
+    // walk below prunes with -- exactly, for any signs of the charges
+    if (constrained_) {
+        prepare_counts();
+        const int reach = sztot_ - low_ < 0 || sztot_ - low_ >= width_
+                              ? 0
+                              : static_cast<int>(
+                                    count_[static_cast<std::size_t>(0) * width_ + (sztot_ - low_)]);
+        if (reach == 0)
             throw std::invalid_argument("the requested charge cannot be reached");
     }
 
     // depth-first enumeration with pruning on the remaining charge; site 0 is
     // filled first so the order matches the lexicographic digit order
     const std::uint64_t field = static_cast<std::uint64_t>(bits_) * (sites_ - 1);
-    std::vector<int> digits(sites_, 0);
     std::function<void(int, std::uint64_t, int)> walk =
         [&](int site, std::uint64_t word, int remaining) {
             if (site == sites_) {
-                if (sztot < 0 || remaining == 0) states_.push_back(word);
+                states_.push_back(word);
                 return;
             }
             for (int v = 0; v < local_dim_; ++v) {
                 const int left = remaining - charge_[v];
-                if (sztot >= 0 && (left < 0)) continue;
+                if (constrained_) {
+                    if (left < low_ || left > high_) continue;
+                    // no completion of the remaining sites can reach this charge
+                    if (count_[static_cast<std::size_t>(site + 1) * width_ + (left - low_)] == 0)
+                        continue;
+                }
                 walk(site + 1, word | (static_cast<std::uint64_t>(v) << (field - static_cast<std::uint64_t>(bits_) * site)),
-                     sztot >= 0 ? left : 0);
+                     constrained_ ? left : 0);
             }
         };
-    walk(0, 0ull, sztot >= 0 ? sztot : 0);
-    sztot_ = sztot;
-    constrained_ = sztot >= 0;
-    if (constrained_) prepare_counts();
+    walk(0, 0ull, constrained_ ? sztot_ : 0);
     if (with_table) prepare_bitset();
 }
 
