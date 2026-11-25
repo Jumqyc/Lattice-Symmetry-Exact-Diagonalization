@@ -89,7 +89,6 @@ PYBIND11_MODULE(_edkern, m)
           "The same labels restricted to one momentum");
     m.def("action_on_orbits", &ed::action_on_orbits, py::arg("basis"),
           py::arg("sector"), py::arg("action"), py::arg("characters"),
-          py::arg("translations"),
           "One little-group element acting on the orbit labels");
     m.def("sector_apply_block", &ed::sector_apply_block,
           py::call_guard<py::gil_scoped_release>(), py::arg("basis"),

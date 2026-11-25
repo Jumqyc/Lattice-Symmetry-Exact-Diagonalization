@@ -289,7 +289,7 @@ def test_dimensions_from_characters(tol: float = 1e-8, verbose: bool = True) -> 
             traces = {}
             for op in ops:
                 action = kernel.monomial_of(m, m._action_for(op))
-                perm = _edkern.action_on_orbits(basis, sector, action, characters, translations)
+                perm = _edkern.action_on_orbits(basis, sector, action, characters)
                 count = len(perm.act)
                 traces[tuple(np.asarray(op, dtype=float).ravel().round(8))] = float(np.real(
                     np.sum([perm.phase[x] for x in range(count) if perm.act[x] == x])))

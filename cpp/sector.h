@@ -151,8 +151,7 @@ std::vector<Complex> sector_apply(const Basis& basis, const std::vector<Coupling
  */
 PhasedPermutation action_on_orbits(const Basis& basis, const SectorMap& sector,
                                    const MonomialAction& action,
-                                   const std::vector<Complex>& characters,
-                                   const std::vector<MonomialAction>& translations);
+                                   const std::vector<Complex>& characters);
 
 /**
  * @param basis the computational basis.

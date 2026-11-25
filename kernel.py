@@ -258,14 +258,12 @@ def _momentum_setup(model: 'Model', basis, orbits, spec, spin) -> tuple:
     if len(ops) == 1:
         actions = [_identity_permutation(sector.orbits)]
     else:
-        translated = globals()["translations"](model)
         actions = [_edkern.action_on_orbits(
             basis, sector, monomial_of(model, model.hilbert[hilbert_index(model, op)]),
-            characters, translated) for op in ops]
+            characters) for op in ops]
     flip = None
     if spin is not None:
-        flip = _edkern.action_on_orbits(basis, sector, spin, characters,
-                                        globals()["translations"](model))
+        flip = _edkern.action_on_orbits(basis, sector, spin, characters)
     return sector, characters, actions, flip, little
 
 

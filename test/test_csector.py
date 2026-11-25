@@ -217,7 +217,7 @@ def test_sector_blocks(model: Model, sztot, label: str, tol: float = 1e-9,
             pieces = [('A', _edkern.isotypic_basis([identity], [1.0 + 0.0j], 1, sector.orbits))]
         else:
             actions = [_edkern.action_on_orbits(basis, sector, cxx_action(model, op),
-                                                characters, translations) for op in ops]
+                                                characters) for op in ops]
             pieces = []
             for alpha in little_group.all_irrps():
                 characters_alpha = [little_group.character(alpha, op) for op in ops]

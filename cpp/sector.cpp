@@ -422,10 +422,8 @@ SectorMap sector_subset(const SectorMap& full, const std::vector<Complex>& chara
 
 PhasedPermutation action_on_orbits(const Basis& basis, const SectorMap& sector,
                                    const MonomialAction& action,
-                                   const std::vector<Complex>& characters,
-                                   const std::vector<MonomialAction>& translations)
+                                   const std::vector<Complex>& characters)
 {
-    const int groups = static_cast<int>(translations.size());
     PhasedPermutation out;
     out.act.assign(static_cast<std::size_t>(sector.orbits), 0);
     out.phase.assign(static_cast<std::size_t>(sector.orbits), Complex{1.0, 0.0});
@@ -441,20 +439,13 @@ PhasedPermutation action_on_orbits(const Basis& basis, const SectorMap& sector,
         // column of the target is normalised with the character of the translation
         // that reaches each of its states, and the action moves the representative
         // by a translation of its own.  The factor is the character of that
-        // translation; the conjugate is what a first attempt used, and it agrees
-        // only at zero momentum, where every character is one.
-        const int arrived = out.act[label];
-        Complex translation_phase{0.0, 0.0};
-        if (arrived >= 0) {
-            for (int g = 0; g < groups; ++g) {
-                const auto image = apply(basis, translations[g],
-                                         basis.state(sector.representative[arrived])).first;
-                if (image == moved.first) {
-                    translation_phase = characters[g];
-                    break;
-                }
-            }
-        }
+        // translation, and which translation it is, is already written on the image:
+        // the placement word carries the orbit label and the translation that
+        // reaches it, so the scan over the translation group this used to do is a
+        // lookup.  (The conjugate of this factor is right only at zero momentum,
+        // where every character is one.)
+        Complex translation_phase{1.0, 0.0};
+        if (out.act[label] >= 0) translation_phase = characters[sector.translation_of(target)];
         out.phase[label] = moved.second * translation_phase;
     }
     return out;
