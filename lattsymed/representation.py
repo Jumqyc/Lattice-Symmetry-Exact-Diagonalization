@@ -13,9 +13,9 @@ Two kinds of group live here:
   and read back.
 
 The 2D groups themselves -- cyclic and dihedral, named and unnamed -- live in
-``geometry/2dsym.py``, which is where the angles are.
+``lattsymed/geometry/twod.py``, which is where the angles are.
 
-Groups with a standard name (C4, D6, ...) live in ``geometry/2dsym.py``
+Groups with a standard name (C4, D6, ...) live in ``lattsymed/geometry/twod.py``
 together with their hand-written tables.
 '''
 

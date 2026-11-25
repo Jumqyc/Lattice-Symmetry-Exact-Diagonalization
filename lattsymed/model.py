@@ -129,7 +129,7 @@ class Model:
                 plane or a screw axis enters, since those are a rotation plus a
                 fractional translation.  Any list of such operations can be
                 handed in as it stands: the model asks
-                :func:`geometry.2dsym.group_of` for the group they form, which is
+                :func:`lattsymed.geometry.twod.group_of` for the group they form, which is
                 also how the little groups are built, since they are subgroups
                 rather than one of the named groups.
             MAX_EXTENSION: half-width of the periodically extended copy kept

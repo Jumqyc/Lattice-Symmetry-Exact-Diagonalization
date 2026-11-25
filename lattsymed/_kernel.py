@@ -26,7 +26,7 @@ except ImportError:                     # pragma: no cover - the kernel is optio
     _ext = None
 
 if TYPE_CHECKING:                        # pragma: no cover
-    from ed import Model
+    from .model import Model
 
 
 def require() -> None:

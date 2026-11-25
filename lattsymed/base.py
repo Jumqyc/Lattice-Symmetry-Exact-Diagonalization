@@ -20,7 +20,6 @@ the dependency one-directional: ``base`` -> ``representation`` ->
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Iterator
 
 import numpy as np
 
@@ -42,7 +41,7 @@ class PointGroup(ABC):
     :func:`representation.group_of` builds the kind a list of operations turns out to
     be, which is what the little groups are, since they are subgroups of the point
     group at one momentum rather than any of the named groups.  The named ones in
-    ``geometry/2dsym.py`` inherit those two and override the table to keep their own
+    ``lattsymed.geometry.twod`` inherit those two and override the table to keep their own
     labels and conventions.  A model holds one of these and never learns which.
     '''
 
