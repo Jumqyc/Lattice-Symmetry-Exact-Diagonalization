@@ -18,7 +18,7 @@ namespace {
  */
 void walk_term(const Basis& basis, const CouplingTerm& term, const std::vector<int>& digits,
                std::size_t index, std::uint64_t image, Complex amplitude,
-               std::vector<std::pair<int, Complex>>& out, bool lookup)
+               std::vector<std::pair<int, Complex>>& out)
 {
     if (index == term.sites.size()) {
         const int target = basis.index(image);
@@ -35,7 +35,7 @@ void walk_term(const Basis& basis, const CouplingTerm& term, const std::vector<i
         if (local.in[entry] != digits[site]) continue;
         const std::uint64_t shifted = static_cast<std::uint64_t>(local.out[entry]) << shift;
         walk_term(basis, term, digits, index + 1, (image & ~mask) | shifted,
-                  amplitude * local.coeff[entry], out, lookup);
+                  amplitude * local.coeff[entry], out);
     }
 }
 
@@ -87,8 +87,7 @@ void apply_prepared(const Basis& basis, const PreparedTerm& prepared, std::uint6
                     int source_index, std::vector<std::pair<int, Complex>>& out)
 {
     if (!prepared.monomial) {
-        std::vector<std::pair<std::uint64_t, Complex>> words;
-        walk_term(basis, *prepared.term, digits, 0, word, Complex{1.0, 0.0}, out, basis.has_table());
+        walk_term(basis, *prepared.term, digits, 0, word, Complex{1.0, 0.0}, out);
         return;
     }
     const int bits = basis.bits();
@@ -112,9 +111,16 @@ void apply_prepared(const Basis& basis, const PreparedTerm& prepared, std::uint6
     }
     // no table: the index of the image is the source's index plus the difference
     // the changed digits make, which is a walk over the span they cover
-    int sites[8];
-    int changed[8];
-    const int count = std::min(static_cast<int>(prepared.site.size()), 8);
+    // the span of changed digits is walked in place; a term on more sites than this
+    // would be applied only in part, which is a wrong answer rather than a slow one
+    constexpr int kSpan = 8;
+    if (static_cast<int>(prepared.site.size()) > kSpan)
+        throw std::invalid_argument(
+            "a term acts on more sites than the counting path can walk in place; build "
+            "the basis with a table, which needs bits * sites <= 29");
+    const int count = static_cast<int>(prepared.site.size());
+    int sites[kSpan];
+    int changed[kSpan];
     Complex coefficient{1.0, 0.0};
     for (int position = 0; position < count; ++position) {
         const int digit = digits[prepared.site[position]];

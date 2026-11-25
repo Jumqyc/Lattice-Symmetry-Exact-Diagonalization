@@ -401,12 +401,7 @@ class Model:
             ValueError: if *spin_flip* is asked for a charge sector that the
                 spin flip does not map onto itself.
         '''
-        if spin_flip and sztot is not None and \
-                2 * sztot != self.lattice.size_of_unit_cell * (self.physical_dim - 1):
-            raise ValueError(
-                "The spin flip maps sum(state) == sztot onto "
-                "L(d-1) - sztot; it is a symmetry of a single sector only when "
-                "sztot is self-conjugate.")
+        self._check_spin_flip_sector(sztot, spin_flip)
         self.check_symmetry()
         built = kernel.sectors(self, sztot, spin_flip)
         return {key: Sector(key=key, basis=basis, hamiltonian=block)
@@ -438,12 +433,7 @@ class Model:
             ValueError: if the spin flip is asked for a charge sector it does not
                 preserve, or if the couplings are not closed under the group.
         '''
-        if spin_flip and sztot is not None and \
-                2 * sztot != self.lattice.size_of_unit_cell * (self.physical_dim - 1):
-            raise ValueError(
-                "The spin flip maps sum(state) == sztot onto "
-                "L(d-1) - sztot; it is a symmetry of a single sector only when "
-                "sztot is self-conjugate.")
+        self._check_spin_flip_sector(sztot, spin_flip)
         self.check_symmetry()
         return kernel.spectra(self, count=count, sztot=sztot, spin_flip=spin_flip,
                               threads=threads, cache=cache)
@@ -466,12 +456,7 @@ class Model:
             ValueError: if *spin_flip* is asked for a charge sector the spin flip
                 does not preserve.
         '''
-        if spin_flip and sztot is not None and \
-                2 * sztot != self.lattice.size_of_unit_cell * (self.physical_dim - 1):
-            raise ValueError(
-                "The spin flip maps sum(state) == sztot onto "
-                "L(d-1) - sztot; it is a symmetry of a single sector only when "
-                "sztot is self-conjugate.")
+        self._check_spin_flip_sector(sztot, spin_flip)
         characters = self.sector_characters(one_per_star=False)
         for (k, alpha), (dim, full) in characters.items():
             little, cosets = self.little_group(k)
@@ -570,6 +555,24 @@ class Model:
                             f"{sorted(moved)}, which is not a coupling of the model. "
                             "The sector decomposition would project a Hamiltonian that "
                             "does not commute with the group.")
+
+    def _check_spin_flip_sector(self, sztot, spin_flip: bool) -> None:
+        '''
+        Refuse the spin flip in a charge sector it does not preserve.
+
+        Args:
+            sztot: the charge sector, or None for the whole space.
+            spin_flip: whether the spin-flip parity is being resolved.
+        Raises:
+            ValueError: if the sector is not self-conjugate under the spin flip.
+        '''
+        if not spin_flip or sztot is None:
+            return
+        top = self.lattice.size_of_unit_cell * (self.physical_dim - 1)
+        if 2 * sztot != top:
+            raise ValueError(
+                f"The spin flip maps sum(state) == sztot onto {top} - sztot; it is a "
+                "symmetry of a single sector only when sztot is self-conjugate.")
 
     def _action_for(self, op: np.ndarray) -> MonomialAction:
         '''

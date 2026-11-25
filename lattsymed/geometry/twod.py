@@ -215,54 +215,6 @@ class DihedralGroup(PointGroup):
             return -1.0 if m % 2 == 0 else 1.0
         return 0.0
 
-    def _rotation_power(self, op: np.ndarray) -> int:
-        '''
-        If *op* is a **rotation**, return the power *k* (mod *n*) such that
-        *op* ≈ Cₙᵏ.
-
-        If *op* is a **reflection**, return the axis index *k* (mod *n*)
-        such that the reflection axis is at angle πk/n.
-        '''
-        if self._is_rotation(op):
-            angle = np.arctan2(op[1, 0], op[0, 0])
-            angle = angle % (2 * np.pi)
-            return int(round(angle * self.n / (2 * np.pi))) % self.n
-        else:
-            # Reflection matrix: [[cos(2θ), sin(2θ)], [sin(2θ), -cos(2θ)]]
-            # where θ is the axis angle.
-            two_theta = np.arctan2(op[1, 0], op[0, 0])
-            theta = (two_theta / 2) % np.pi
-            return int(round(theta * self.n / np.pi)) % self.n
-
-    def _conjugacy_class(self, op: np.ndarray) -> str:
-        '''
-        Return a label for the conjugacy class of *op*.
-
-        ===========  ================================
-        Label        Meaning
-        ===========  ================================
-        ``'E'``      identity
-        ``'C2'``     rotation by π (only when *n* even)
-        ``'Cn'``     paired rotations ±2πk/n
-        ``'sigma'``  all reflections (when *n* odd)
-        ``'sv'``     reflections through vertices (*n* even, axis index even)
-        ``'sd'``     reflections through edges (*n* even, axis index odd)
-        ===========  ================================
-        '''
-        if np.allclose(op, np.eye(2)):
-            return 'E'
-
-        if self._is_rotation(op):
-            k = self._rotation_power(op)
-            if 2 * k == self.n:                 # rotation by π
-                return 'C2'
-            return 'Cn'                         # paired ± rotation
-
-        # Reflection
-        if self.n % 2 == 1:
-            return 'sigma'                      # all reflections in one class
-        k = self._rotation_power(op)
-        return 'sv' if k % 2 == 0 else 'sd'
 
 
 def cyclic_of_order(n: int) -> CyclicGroup:

@@ -206,21 +206,6 @@ std::uint64_t rotate_word(std::uint64_t word, int shift, int total);
 std::pair<std::uint64_t, Complex> apply(const Basis& basis, const MonomialAction& action,
                                         std::uint64_t word);
 
-/**
- * @detail Columns are the momentum-adapted vectors
- *         ``|k;x> = P_k|x> / ||P_k|x>||`` with ``P_k = sum_t chi_k(t)^* t / |G_tr|``,
- *         one column per translation-orbit representative; rows are basis
- *         indices.  Columns are stored compressed by column, rows sorted.
- * @short A set of sparse columns over the computational basis.
- */
-struct SparseColumns {
-    int column_count = 0;           // how many columns the sector has
-    std::vector<int> indptr;        // size = columns + 1
-    std::vector<int> indices;       // basis index of each entry
-    std::vector<Complex> data;      // coefficient of each entry
-
-    int columns() const { return column_count; }
-};
 
 
 

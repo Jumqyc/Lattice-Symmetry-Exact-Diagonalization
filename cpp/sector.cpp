@@ -205,67 +205,6 @@ namespace {
  *         size and not the size of the table.
  * @short A small cache-resident accumulator.
  */
-class Accumulator {
-public:
-    /**
-     * @param capacity how many entries a column can hold, before probing.
-     * @detail The table is twice that, rounded up to a power of two, which keeps
-     *         the probe short without a load factor argument.
-     */
-    explicit Accumulator(int capacity)
-    {
-        int slots = 16;
-        while (slots < 2 * capacity) slots <<= 1;
-        keys_.assign(static_cast<std::size_t>(slots), -1);
-        values_.assign(static_cast<std::size_t>(slots), Complex{0.0, 0.0});
-        mask_ = slots - 1;
-    }
-
-    /** Forget every entry, touching only the slots that were used. */
-    void clear()
-    {
-        for (const int slot : used_) keys_[slot] = -1;
-        used_.clear();
-    }
-
-    /** Add *value* to the slot of *key*, creating it if this is the first time. */
-    void add(int key, Complex value)
-    {
-        std::size_t slot = static_cast<std::size_t>(key) * 0x9e3779b1u & mask_;
-        while (true) {
-            if (keys_[slot] == key) { values_[slot] += value; return; }
-            if (keys_[slot] < 0) {
-                keys_[slot] = key;
-                values_[slot] = value;
-                used_.push_back(static_cast<int>(slot));
-                return;
-            }
-            slot = (slot + 1) & mask_;
-        }
-    }
-
-    /**
-     * @param out overwritten with the entries, ascending by key.
-     * @detail The caller wants the column's entries in ascending order, and the
-     *         distinct keys are far fewer than the images that produced them, so
-     *         sorting here is cheap where sorting the images was not.
-     */
-    void take(std::vector<std::pair<int, Complex>>& out)
-    {
-        out.clear();
-        out.reserve(used_.size());
-        for (const int slot : used_) out.emplace_back(keys_[static_cast<std::size_t>(slot)],
-                                                      values_[static_cast<std::size_t>(slot)]);
-        std::sort(out.begin(), out.end(),
-                  [](const auto& left, const auto& right) { return left.first < right.first; });
-    }
-
-private:
-    std::vector<int> keys_;
-    std::vector<Complex> values_;
-    std::vector<int> used_;
-    std::size_t mask_ = 0;
-};
 
 }  // namespace
 
@@ -280,6 +219,11 @@ SectorMap sector_map(const Basis& basis, const std::vector<MonomialAction>& tran
 {
     const int n = basis.size();
     const int groups = static_cast<int>(translations.size());
+    // the translation index is packed into one byte beside the orbit label
+    if (groups > 256)
+        throw std::invalid_argument(
+            "the sector map packs the translation index into one byte, and this lattice "
+            "has more than 256 translations");
     SectorMap out;
     out.placement.assign(static_cast<std::size_t>(n), -1);   // -1: not yet labelled
     out.start.push_back(0);

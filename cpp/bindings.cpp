@@ -38,11 +38,6 @@ PYBIND11_MODULE(_ext, m)
     m.def("apply", &ed::apply, py::arg("basis"), py::arg("action"), py::arg("word"),
           "U(g)|word> = (image, phase)");
 
-    py::class_<ed::SparseColumns>(m, "SparseColumns")
-        .def_readonly("indptr", &ed::SparseColumns::indptr)
-        .def_readonly("indices", &ed::SparseColumns::indices)
-        .def_readonly("data", &ed::SparseColumns::data)
-        .def("columns", &ed::SparseColumns::columns);
 
 
     py::class_<ed::SparseMatrix>(m, "SparseMatrix")
