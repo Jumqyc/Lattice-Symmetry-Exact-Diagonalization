@@ -27,9 +27,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import importlib
 import numpy as np
 
-twod = importlib.import_module('geometry.2dsym')
-from ed import Model
-from lattice_action import label_action
+from lattsymed.geometry import twod
+from lattsymed.model import Model
+from lattsymed.lattice_action import label_action
 
 A1 = np.array([1., 0.])
 A2 = np.array([0., 1.])

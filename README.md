@@ -22,13 +22,14 @@ are the oracle the sparse results are compared against.
 
 | path | contents |
 | --- | --- |
-| `base.py` | the abstract `PointGroup`, `LatticeAction`, `HilbertAction` |
-| `representation.py` | finite point groups, character tables, cosets |
-| `lattice_action.py` | `Lattice`, the translation group, affine (space-group) actions |
-| `hilbert_action.py` | how an action acts on the computational basis |
-| `geometry/2dsym.py` | `C_n` and `D_n` in two dimensions |
-| `ed.py` | `Model`, `Coupling`, `SectorSpec`, sectors and their spectra |
-| `kernel.py` | the bridge: the model as the arrays the kernel takes, and back |
+| `lattsymed/__init__.py` | the public surface: `Model`, `Coupling`, `Sector`, `SectorSpec` |
+| `lattsymed/base.py` | the abstract `PointGroup`, `LatticeAction`, `HilbertAction` |
+| `lattsymed/representation.py` | finite point groups, character tables, cosets |
+| `lattsymed/lattice_action.py` | `Lattice`, the translation group, affine (space-group) actions |
+| `lattsymed/hilbert_action.py` | how an action acts on the computational basis |
+| `lattsymed/geometry/twod.py` | `C_n` and `D_n` in two dimensions |
+| `lattsymed/model.py` | `Model`, `Coupling`, `SectorSpec`, sectors and their spectra |
+| `lattsymed/_kernel.py` | the bridge: the model as the arrays the kernel takes, and back |
 | `cpp/` | the kernel: basis, monomial actions, Hamiltonian, sectors, solvers |
 | `test/` | one script per layer, each checked against an independent reference |
 | `doc/` | the write-up |
@@ -58,7 +59,7 @@ uv pip install -r requirements.txt
 .venv/bin/python cpp/build.py
 ```
 
-`Model.build_sectors` runs on the kernel through `kernel.py`.  The momentum
+`Model.build_sectors` runs on the kernel through `lattsymed/_kernel.py`.  The momentum
 sectors are independent, so they are spread over threads (`kernel.workers`, one
 per core by default, capped by `kernel.memory_budget` because each thread holds a
 scratch of the size of the basis); the kernel releases the interpreter lock while
@@ -67,7 +68,8 @@ their oracle from `test/reference.py`, which writes the computational basis out
 with `itertools` and assembles the Hamiltonian densely straight from the
 couplings: dense matrices live there and nowhere else.
 
-`cpp/build.py` compiles `cpp/*.cpp` into `_edkern<ext>` in the repository root;
+`cpp/build.py` compiles `cpp/*.cpp` into `lattsymed/_ext<ext>`, which the package
+imports as `lattsymed._ext`;
 that file is a build artefact and is not committed.  It needs a C++17 compiler
 and nothing else: the kernel's linear algebra is sparse, and the one dense solve
 it does not do.  Add `--native` to build with `-march=native`.

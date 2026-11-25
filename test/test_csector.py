@@ -21,11 +21,11 @@ import numpy as np
 import reference
 from scipy.sparse import csr_matrix
 
-twod = importlib.import_module('geometry.2dsym')
-from ed import Coupling, Model
+from lattsymed.geometry import twod
+from lattsymed.model import Coupling, Model
 
 try:
-    import _edkern
+    from lattsymed import _ext as _edkern
 except ImportError:                                  # pragma: no cover
     _edkern = None
 

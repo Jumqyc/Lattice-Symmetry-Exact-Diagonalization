@@ -38,7 +38,7 @@ TOLERANCE = 1e-9
 
 def models():
     '''The models the fingerprint covers, with their charge sector and spin flip.'''
-    twod = importlib.import_module('geometry.2dsym')
+    from lattsymed.geometry import twod
     return [
         ('3x3 square, D4', heisenberg(3, twod.D4()), None, False),
         ('3x3 triangular, D6', heisenberg(3, twod.D6(), T1, T2), None, True),

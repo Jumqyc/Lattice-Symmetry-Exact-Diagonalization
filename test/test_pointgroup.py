@@ -31,16 +31,16 @@ import importlib
 
 import numpy as np
 
-twod = importlib.import_module('geometry.2dsym')
+from lattsymed.geometry import twod
 try:
-    import _edkern
+    from lattsymed import _ext as _edkern
 except ImportError:                          # pragma: no cover
     _edkern = None
-import kernel
+from lattsymed import _kernel as kernel
 import reference
-from ed import Coupling, Model
-from hilbert_action import circle_doublet
-from lattice_action import AffineAction, label_action
+from lattsymed.model import Coupling, Model
+from lattsymed.hilbert_action import circle_doublet
+from lattsymed.lattice_action import AffineAction, label_action
 
 X = np.array([[0., 1.], [1., 0.]], dtype=complex)
 Y = np.array([[0., -1j], [1j, 0.]], dtype=complex)

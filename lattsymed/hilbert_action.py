@@ -27,7 +27,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from base import HilbertAction
+from .base import HilbertAction
 
 
 class Permutation(HilbertAction):

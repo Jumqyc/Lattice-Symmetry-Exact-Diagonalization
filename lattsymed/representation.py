@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from base import PointGroup
+from .base import PointGroup
 
 
 # operations of a point group are compared up to this tolerance

@@ -21,10 +21,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import reference  # noqa: E402
-from ed import Coupling, Model  # noqa: E402
-from representation import TrivialGroup
+from lattsymed.model import Coupling, Model  # noqa: E402
+from lattsymed.representation import TrivialGroup
 
-twod = importlib.import_module('geometry.2dsym')
+from lattsymed.geometry import twod
 
 SPIN = 1.0
 A1, A2 = np.array([1.0, 0.0]), np.array([0.0, 1.0])

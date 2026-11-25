@@ -19,7 +19,6 @@ space.
 
 from __future__ import annotations
 
-import importlib
 from dataclasses import dataclass
 from itertools import product
 from typing import Callable, Optional
@@ -28,17 +27,14 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix
 
-import kernel
+from . import _kernel as kernel
 
-from base import LatticeAction, PointGroup
-from hilbert_action import MonomialAction, Permutation, extract_monomial, from_lattice_action
-from lattice_action import (AffineAction, Lattice, TranslationGroup, label_action,
+from .base import LatticeAction, PointGroup
+from .hilbert_action import MonomialAction, Permutation, extract_monomial, from_lattice_action
+from .lattice_action import (AffineAction, Lattice, TranslationGroup, label_action,
                             little_group_operations)
-from representation import TrivialGroup
-
-# the 2D point groups live in a module whose name starts with a digit, so it is
-# reached by name rather than by an import statement
-_twod = importlib.import_module('geometry.2dsym')
+from .representation import TrivialGroup
+from .geometry import twod as _twod
 
 
 # key of a sector: (momentum label, little-group irrep, spin-flip parity)

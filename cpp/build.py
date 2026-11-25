@@ -1,9 +1,9 @@
 '''
 Build the C++ kernel into an importable extension module.
 
-The module is written next to the Python sources as ``_edkern<ext>`` so that
-``import _edkern`` works from the repository root, and it is *not* committed: a
-clone builds it with ``python cpp/build.py``.
+The module is written into the package as ``lattsymed/_ext<ext>`` so that
+``from lattsymed import _ext`` finds it, and it is *not* committed: a clone builds
+it with ``python cpp/build.py``.
 
 Requires ``pybind11`` (headers only).  The kernel has no other dependency: the
 linear algebra it needs is sparse, and the dense solves it does not do.
@@ -17,7 +17,7 @@ import sysconfig
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
-TARGET = ROOT / ('_edkern' + sysconfig.get_config_var('EXT_SUFFIX'))
+TARGET = ROOT / 'lattsymed' / ('_ext' + sysconfig.get_config_var('EXT_SUFFIX'))
 
 
 def main(extra_flags=()) -> None:

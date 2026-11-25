@@ -18,7 +18,7 @@ namespace py = pybind11;
  *         plain arrays, and a sector decomposition as sparse matrices.
  * @short Python bindings of the kernel.
  */
-PYBIND11_MODULE(_edkern, m)
+PYBIND11_MODULE(_ext, m)
 {
     m.doc() = "C++ kernel of exact diagonalisation: states, actions, sectors";
 

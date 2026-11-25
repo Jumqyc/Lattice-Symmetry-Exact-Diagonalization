@@ -14,3 +14,5 @@ __pycache__/
 texput.log
 # compiled kernel, built with python cpp/build.py
 _edkern*
+# the built extension: a clone builds it with python cpp/build.py
+lattsymed/_ext*.so

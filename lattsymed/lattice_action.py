@@ -26,8 +26,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from numpy.typing import NDArray
 
-from base import LatticeAction, PointGroup
-from representation import _right_coset_representatives, _unique_ops
+from .base import LatticeAction, PointGroup
+from .representation import _right_coset_representatives, _unique_ops
 
 
 # positions are compared after rounding to this many decimals; a symmetry

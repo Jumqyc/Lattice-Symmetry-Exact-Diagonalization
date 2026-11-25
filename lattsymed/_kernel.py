@@ -2,7 +2,7 @@
 The bridge to the compiled kernel.
 
 The group theory, the model description and the API stay in Python; the loops
-over states, columns and group elements are in ``_edkern``.  This module is the
+over states, columns and group elements are in ``_ext``.  This module is the
 only place that knows both sides: it turns a :class:`ed.Model` into the plain
 arrays the kernel takes and turns the kernel's sparse results back into
 ``scipy`` matrices.
@@ -21,9 +21,9 @@ import numpy as np
 import scipy.sparse as sp
 
 try:
-    import _edkern
+    from . import _ext
 except ImportError:                     # pragma: no cover - the kernel is optional
-    _edkern = None
+    _ext = None
 
 if TYPE_CHECKING:                        # pragma: no cover
     from ed import Model
@@ -34,9 +34,9 @@ def require() -> None:
     Raise if the kernel is missing, with the command that builds it.
 
     Raises:
-        RuntimeError: if ``_edkern`` cannot be imported.
+        RuntimeError: if ``_ext`` cannot be imported.
     '''
-    if _edkern is None:
+    if _ext is None:
         raise RuntimeError(
             "the compiled kernel is not available: build it with "
             "'python cpp/build.py'")
@@ -55,7 +55,7 @@ def basis_of(model: 'Model', sztot: Optional[int]):
         The kernel's ``Basis``.
     '''
     require()
-    return _edkern.Basis(model.size_of_unit_cell, model.physical_dim,
+    return _ext.Basis(model.size_of_unit_cell, model.physical_dim,
                          list(model.local_charge), -1 if sztot is None else sztot)
 
 
@@ -85,12 +85,12 @@ def coupling_terms(model: 'Model') -> list:
                         outs.append(row)
                         ins.append(column)
                         coeffs.append(complex(operator[row, column]))
-                local.append(_edkern.LocalTerm(outs, ins, coeffs))
-            terms.append(_edkern.CouplingTerm(list(coupling.sites), local))
+                local.append(_ext.LocalTerm(outs, ins, coeffs))
+            terms.append(_ext.CouplingTerm(list(coupling.sites), local))
     return terms
 
 
-def monomial_of(model: 'Model', action) -> '_edkern.MonomialAction':
+def monomial_of(model: 'Model', action) -> '_ext.MonomialAction':
     '''
     A Hilbert action in the kernel's representation.
 
@@ -111,7 +111,7 @@ def monomial_of(model: 'Model', action) -> '_edkern.MonomialAction':
         local_perm, local_phase = action.local[species]
         perm[site * dim:(site + 1) * dim] = local_perm
         phase[site * dim:(site + 1) * dim] = local_phase
-    return _edkern.MonomialAction(action.site.perm.astype(int).tolist(),
+    return _ext.MonomialAction(action.site.perm.astype(int).tolist(),
                                   perm.tolist(), phase.tolist())
 
 
@@ -127,7 +127,7 @@ def translations(model: 'Model') -> list:
     require()
     sites, dim = model.size_of_unit_cell, model.physical_dim
     identity = np.tile(np.arange(dim), sites).tolist()
-    return [_edkern.MonomialAction(model._translation_perm(t).perm.astype(int).tolist(),
+    return [_ext.MonomialAction(model._translation_perm(t).perm.astype(int).tolist(),
                                    identity, [1.0 + 0.0j] * (sites * dim))
             for t in model.tr_group]
 
@@ -160,7 +160,7 @@ def to_scipy(matrix) -> sp.csr_matrix:
     A kernel CSR matrix as a scipy matrix.
 
     Args:
-        matrix: ``_edkern.SparseMatrix``.
+        matrix: ``_ext.SparseMatrix``.
     Returns:
         The same matrix, in CSR form.
     '''
@@ -186,12 +186,12 @@ def _threads(threads: Optional[int] = None) -> int:
     return int(threads or 0)
 
 
-def _identity_permutation(count: int) -> '_edkern.PhasedPermutation':
+def _identity_permutation(count: int) -> '_ext.PhasedPermutation':
     '''The identity as a phased permutation of *count* columns.'''
-    return _edkern.PhasedPermutation(list(range(count)), [1.0 + 0.0j] * count)
+    return _ext.PhasedPermutation(list(range(count)), [1.0 + 0.0j] * count)
 
 
-def _compose(first, second, count: int) -> '_edkern.PhasedPermutation':
+def _compose(first, second, count: int) -> '_ext.PhasedPermutation':
     '''
     The phased permutation ``first * second``.
 
@@ -205,7 +205,7 @@ def _compose(first, second, count: int) -> '_edkern.PhasedPermutation':
     '''
     act = [int(first.act[int(second.act[x])]) for x in range(count)]
     phase = [second.phase[x] * first.phase[int(second.act[x])] for x in range(count)]
-    return _edkern.PhasedPermutation(act, phase)
+    return _ext.PhasedPermutation(act, phase)
 
 
 def _isotypic(actions: list, characters: list, flip, parity, dim: int, count: int,
@@ -225,13 +225,13 @@ def _isotypic(actions: list, characters: list, flip, parity, dim: int, count: in
         The orthonormal adapted vectors, one entry per orbit.
     '''
     if parity is None:
-        return _edkern.isotypic_basis(actions, characters, dim, count, threads)
+        return _ext.isotypic_basis(actions, characters, dim, count, threads)
     # the spin flip commutes with the whole group, so the resolution is the product
     # irrep of G_k x Z_2: the elements are (r, 0) and (r, 1), and the characters are
     # chi_alpha(r) and s chi_alpha(r)
     both = list(actions) + [_compose(action, flip, count) for action in actions]
     both_characters = list(characters) + [value * parity for value in characters]
-    return _edkern.isotypic_basis(both, both_characters, dim, count, threads)
+    return _ext.isotypic_basis(both, both_characters, dim, count, threads)
 
 
 def _momentum_setup(model: 'Model', basis, orbits, spec, spin) -> tuple:
@@ -250,7 +250,7 @@ def _momentum_setup(model: 'Model', basis, orbits, spec, spin) -> tuple:
         on the labels, the spin flip acting on them, and the little group itself.
     '''
     characters = [complex(value) for value in spec.translation_characters]
-    sector = _edkern.sector_subset(orbits, characters)
+    sector = _ext.sector_subset(orbits, characters)
     little, _ = model.little_group(spec.key[0])
     ops = list(little)
     if sector.orbits == 0:
@@ -258,12 +258,12 @@ def _momentum_setup(model: 'Model', basis, orbits, spec, spin) -> tuple:
     if len(ops) == 1:
         actions = [_identity_permutation(sector.orbits)]
     else:
-        actions = [_edkern.action_on_orbits(
+        actions = [_ext.action_on_orbits(
             basis, sector, monomial_of(model, model.hilbert[hilbert_index(model, op)]),
             characters) for op in ops]
     flip = None
     if spin is not None:
-        flip = _edkern.action_on_orbits(basis, sector, spin, characters)
+        flip = _ext.action_on_orbits(basis, sector, spin, characters)
     return sector, characters, actions, flip, little
 
 
@@ -325,7 +325,7 @@ def spectra(model: 'Model', count: int = 5, sztot: Optional[int] = None,
     require()
     basis = basis_of(model, sztot)
     terms = coupling_terms(model)
-    orbits = _edkern.sector_map(basis, globals()["translations"](model))
+    orbits = _ext.sector_map(basis, globals()["translations"](model))
     spin = monomial_of(model, model._spin_flip_action()) if spin_flip else None
     out = {}
     for spec, sector, characters, vectors in sector_pieces(model, basis, orbits, spin,
@@ -335,11 +335,11 @@ def spectra(model: 'Model', count: int = 5, sztot: Optional[int] = None,
         # one cycle at a time, so the budget grows with the request
         budget = max(200, 40 * asked)
         if cache:
-            block = _edkern.sector_block(basis, terms, sector, characters, vectors, threads)
-            out[spec.key] = np.asarray(_edkern.lowest_eigenvalues(block, asked, budget))
+            block = _ext.sector_block(basis, terms, sector, characters, vectors, threads)
+            out[spec.key] = np.asarray(_ext.lowest_eigenvalues(block, asked, budget))
         else:
-            out[spec.key] = np.asarray(_edkern.lowest_eigenvalues_free(
-                lambda vector: _edkern.sector_apply_block(basis, terms, sector, characters,
+            out[spec.key] = np.asarray(_ext.lowest_eigenvalues_free(
+                lambda vector: _ext.sector_apply_block(basis, terms, sector, characters,
                                                           vectors, vector, threads),
                 vectors.vectors(), asked, budget, 1e-10, threads))
     return out
@@ -364,13 +364,13 @@ def sectors(model: 'Model', sztot: Optional[int] = None, spin_flip: bool = False
     require()
     basis = basis_of(model, sztot)
     terms = coupling_terms(model)
-    orbits = _edkern.sector_map(basis, globals()["translations"](model))
+    orbits = _ext.sector_map(basis, globals()["translations"](model))
     spin = monomial_of(model, model._spin_flip_action()) if spin_flip else None
     threads = _threads()
     out = {}
     for spec, sector, characters, vectors in sector_pieces(model, basis, orbits, spin, spin_flip,
                                                            threads, sztot):
-        block = to_scipy(_edkern.sector_block(basis, terms, sector, characters, vectors, threads))
-        adapted = to_scipy(_edkern.sector_basis(basis, sector, characters, vectors, threads))
+        block = to_scipy(_ext.sector_block(basis, terms, sector, characters, vectors, threads))
+        adapted = to_scipy(_ext.sector_basis(basis, sector, characters, vectors, threads))
         out[spec.key] = (adapted.tocsr(), block.tocsr())
     return out

@@ -24,12 +24,12 @@ import numpy as np
 
 import reference
 
-twod = importlib.import_module('geometry.2dsym')
-from ed import Coupling, Model
-from hilbert_action import circle_doublet
+from lattsymed.geometry import twod
+from lattsymed.model import Coupling, Model
+from lattsymed.hilbert_action import circle_doublet
 
 try:
-    import _edkern
+    from lattsymed import _ext as _edkern
 except ImportError:                                  # pragma: no cover
     _edkern = None
 

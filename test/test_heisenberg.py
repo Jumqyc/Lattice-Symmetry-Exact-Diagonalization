@@ -21,14 +21,14 @@ import importlib
 
 import numpy as np
 
-twod = importlib.import_module('geometry.2dsym')
+from lattsymed.geometry import twod
 try:
-    import _edkern
+    from lattsymed import _ext as _edkern
 except ImportError:                          # pragma: no cover
     _edkern = None
-import kernel
+from lattsymed import _kernel as kernel
 import reference
-from ed import Coupling, Model
+from lattsymed.model import Coupling, Model
 
 X = np.array([[0., 1.], [1., 0.]], dtype=complex)
 Y = np.array([[0., -1.], [1., 0.]], dtype=complex) * 1j
