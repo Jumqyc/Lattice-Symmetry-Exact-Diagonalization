@@ -71,10 +71,12 @@ class SectorSpec:
             first ``|G_latt|`` entries are the parity ``+1`` block and the second
             half the parity ``-1`` block.
         translation_characters: the character of the momentum at every translation.
-        little_characters: the character of the little group's irrep.
+        little_characters: the character of the little group's irrep; for a
+            non-symmorphic group it is the projective character of the cocycle.
         little_row: the first row of the little group's irrep matrices, one entry
             per little-group element; it is what the projection onto one row of a
-            two-dimensional irrep uses in place of the character.
+            two-dimensional irrep uses in place of the character.  A projective
+            irrep has no row yet, so it is the character there.
     '''
     key: SectorKey
     irrep_dim: int
@@ -145,12 +147,11 @@ class Model:
                 None.  A group is a :class:`PointGroup`, or a list of its
                 elements: 2x2 rotation matrices, or affine actions (a rotation
                 plus a fractional translation) for a non-symmorphic group.  An
-                affine list gives one representative per coset of the supercell
+                affine list gives one representative per coset of the
                 translations -- the quotient is the point group, and the
-                fractional translations are its section.  The decomposition
-                handles the sectors whose projective little group has a trivial
-                cocycle; a sector with a nontrivial one raises until the
-                projective path is implemented.
+                fractional translations are its section.  A little group with a
+                nontrivial projective cocycle is projected with the projective
+                characters of its central extension.
             orbital_mixing: per species, the local action of a rotation on that
                 species' orbitals, as a function ``rotation -> (d, d) unitary``.
                 The matrix has to be monomial -- one non-zero per column -- so
@@ -823,7 +824,12 @@ class Model:
         # the blocks at the momenta of one star are unitarily equivalent, so only
         # the star's representative is solved and its levels are copied; the copy
         # needs the correspondence of the little groups' irreps, which is not the
-        # identity of their labels (B1 at one momentum can be B2 at another)
+        # identity of their labels (B1 at one momentum can be B2 at another).  A
+        # non-symmorphic group has projective little groups, whose characters pick
+        # up a phase under the conjugation; those models solve every momentum.
+        if np.any(self.point_translations):
+            return kernel.spectra(self, count=count, sztot=sztot,
+                                  spin_flip=spin_flip, cache=cache)
         representatives = self.star_representatives()
         representatives_keys = {spec.key for spec in self.sector_specs(sztot, spin_flip)
                                 if tuple(spec.key[0]) == representatives[tuple(spec.key[0])]}
@@ -937,21 +943,33 @@ class Model:
             little, cosets = self.little_group(k)
             if np.any(self.point_translations):
                 exponents, modulus = self._little_cocycle(little, k)
-                if np.any(exponents):
-                    raise NotImplementedError(
-                        f"the little group at k = {tuple(k)} has a projective "
-                        f"representation: the non-symmorphic operation gives the "
-                        f"nontrivial cocycle {exponents.tolist()} modulo {modulus}, "
-                        f"and the projective path is not implemented yet")
+            else:
+                exponents, modulus = None, None
+            if exponents is not None and np.any(exponents):
+                # the little group's representations are projective: their table
+                # comes from the central extension of the cocycle
+                table = little.group.group.projective_character_table(exponents, modulus)
+                labels = list(table)
+            else:
+                table = None
+                labels = little.all_irrps()
             translations = np.array(
                 [self.tr_group.character(k, t) for t in self.tr_group], dtype=complex)
-            for alpha in little.all_irrps():
-                little_characters = np.array(
-                    [little.character_at(alpha, element) for element in range(len(little))],
-                    dtype=complex)
-                little_row = np.asarray(little.irrep_row(alpha), dtype=complex)
-                characters = self._induced_character(k, alpha, little, cosets, rotations)
-                little_dim = little.irrep_dim(alpha)
+            for alpha in labels:
+                if table is None:
+                    little_characters = np.array(
+                        [little.character_at(alpha, element)
+                         for element in range(len(little))], dtype=complex)
+                    little_row = np.asarray(little.irrep_row(alpha), dtype=complex)
+                else:
+                    # no row construction for a projective irrep: the character
+                    # projects onto the whole isotypic component
+                    little_characters = np.asarray(table[alpha], dtype=complex)
+                    little_row = little_characters
+                characters = self._induced_character(k, cosets, little, rotations,
+                                                     little_characters)
+                little_dim = int(round(float(np.real(
+                    little_characters[little.group.group.identity]))))
                 irrep_dim = len(cosets) * little_dim
                 for parity in ((None,) if not spin_flip else (1, -1)):
                     full = (characters if parity is None
@@ -964,7 +982,8 @@ class Model:
                                      little_characters=little_characters,
                                      little_row=little_row)
 
-    def _induced_character(self, k, alpha, little, cosets, rotations) -> NDArray[np.complex128]:
+    def _induced_character(self, k, cosets, little, rotations,
+                           little_characters) -> NDArray[np.complex128]:
         '''
         The induced character of one ``(k, alpha)`` on the lattice group.
 
@@ -978,11 +997,13 @@ class Model:
 
         Args:
             k: the momentum label.
-            alpha: the little-group irrep label.
+            cosets: one parent element per right coset ``G_k \\ G_pt``.
             little: the little group, whose element ``i`` is the parent's element
                 ``little_elements[i]``.
-            cosets: one parent element per right coset ``G_k \\ G_pt``.
             rotations: the point group's operations, in element order.
+            little_characters: ``chi_alpha`` on the little group's elements, one
+                entry per subgroup element; for a non-symmorphic group these are
+                the projective characters of the cocycle.
         Returns:
             The character on every element of the lattice group, indexed by
             ``translation * |G_pt| + rotation``.
@@ -1006,7 +1027,7 @@ class Model:
                                                group.inverse(gamma))
                     index = position.get(conjugated)
                     if index is not None:
-                        value += weight * little.character_at(alpha, index)
+                        value += weight * little_characters[index]
                 characters[i * n_rotations + j] = value
         return characters
 

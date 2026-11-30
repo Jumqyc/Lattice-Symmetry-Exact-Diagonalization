@@ -33,9 +33,11 @@ What is checked:
    orbitals are refused when they should be.
 
 7. **Space groups.**  A glide, given as affine elements, is a symmetry of a cell
-   with two sites; the sectors whose little group has a trivial cocycle are
-   decomposed and match the direct spectrum, and a sector with a nontrivial
-   projective cocycle is refused until the projective path is implemented.
+   with two sites.  On a torus where its square is a supercell translation the
+   little-group cocycle is trivial and the ordinary path runs; on a torus where
+   its square is a lattice translation the little group at the zone boundary is
+   projective, its characters come from the central extension, and the
+   decomposition still reproduces the direct spectrum.
 
 Everything is checked for the Heisenberg model, which commutes with all of these
 operations.
@@ -588,14 +590,13 @@ def test_affine_space_group(verbose: bool = True) -> bool:
     """
     A space group given by affine elements: a glide on a two-site cell.
 
-    The glide maps the two sites of the cell onto each other (and the second
-    onto the first translated by one cell), so it is a symmetry of a cell with
-    two sites but not of a monatomic lattice.  On a torus one cell tall the
-    square of the glide is a supercell translation, the cocycle of every little
-    group is trivial, and the decomposition reproduces the direct spectrum.  On
-    a torus two cells tall the glide squares to a lattice translation and the
-    little group at ``k_y = N_y / 2`` has the cocycle ``omega(g, g) = -1``; that
-    sector is refused until the projective path is implemented.
+    The glide maps the two sites of the cell onto each other, so it is a
+    symmetry of a cell with two sites but not of a monatomic lattice.  On a
+    torus one cell tall its square is a supercell translation and the cocycle of
+    every little group is trivial; on a torus two cells tall its square is a
+    lattice translation, and the little group at ``k_y = N_y / 2`` has the
+    cocycle ``omega(g, g) = -1``, whose characters come from the central
+    extension.  Both decompositions are compared with the direct spectrum.
     """
     a1 = np.array([1., 0.])
     a2 = np.array([0., 1.])
@@ -604,32 +605,39 @@ def test_affine_space_group(verbose: bool = True) -> bool:
     identity = AffineAction.from_matrix(np.eye(2), 2)
     up = np.array([[0., 0.], [1., 0.]])
     down = up.T
-    model = Model(2, [(a1, 4), (a2, 1)], cell, point_group=[identity, glide])
-    model.add_coupling(Coupling(2, (0, 1), (up, down), (down, up)))
-    direct = np.sort(reference.spectrum(reference.hamiltonian(model, 4)))
-    sectors = model.build_sectors(sztot=4)
+
+    short = Model(2, [(a1, 4), (a2, 1)], cell, point_group=[identity, glide])
+    short.add_coupling(Coupling(2, (0, 1), (up, down), (down, up)))
+    little, _ = short.little_group((0, 0))
+    ordinary = not np.any(short._little_cocycle(little, (0, 0))[0])
+    direct = np.sort(reference.spectrum(reference.hamiltonian(short, 4)))
+    sectors = short.build_sectors(sztot=4)
     values = np.sort(np.concatenate(
         [np.linalg.eigvalsh(sector.hamiltonian.toarray()) for sector in sectors.values()]))
-    spectrum = (len(values) == len(direct)
-                and np.max(np.abs(values - direct)) < 1e-9)
-    little, _ = model.little_group((0, 0))
-    trivial = not np.any(model._little_cocycle(little, (0, 0))[0])
+    first = ordinary and len(values) == len(direct) \
+        and np.max(np.abs(values - direct)) < 1e-9
 
-    tall = Model(2, [(a1, 4), (a2, 2)], cell, point_group=[identity, glide])
-    little, _ = tall.little_group((0, 1))
-    exponents, _ = tall._little_cocycle(little, (0, 1))
+    square = Model(2, [(a1, 2), (a2, 2)], cell, point_group=[identity, glide])
+    square.add_coupling(Coupling(2, (0, 1), (up, down), (down, up)))
+    little, _ = square.little_group((0, 1))
+    exponents, _ = square._little_cocycle(little, (0, 1))
     projective = bool(np.any(exponents))
-    refused = False
-    try:
-        list(tall.sector_specs())
-    except NotImplementedError:
-        refused = True
-    ok = spectrum and trivial and projective and refused
+    direct = np.sort(reference.spectrum(reference.hamiltonian(square, 4)))
+    sectors = square.build_sectors(sztot=4)
+    values = np.sort(np.concatenate(
+        [np.linalg.eigvalsh(sector.hamiltonian.toarray()) for sector in sectors.values()]))
+    projective_keys = {key for key in sectors if key[0] == (0, 1)} == {
+        ((0, 1), '0', None), ((0, 1), '1', None)}
+    second = projective and projective_keys and len(values) == len(direct) \
+        and np.max(np.abs(values - direct)) < 1e-9
+
+    ok = first and second
     if verbose:
         print(f"  {'✓' if ok else 'FAIL'}  affine space group: glide on a two-site cell, "
-              f"one-cell torus blocks reproduce the direct spectrum {spectrum}, the "
-              f"cocycle is trivial there {trivial}, and the two-cell torus has a "
-              f"projective little group refused {refused}")
+              f"the one-cell torus has a trivial cocycle and reproduces the direct "
+              f"spectrum {first}; the two-cell torus has omega(g, g) = -1, the "
+              f"projective labels at the zone boundary {projective_keys}, and its "
+              f"decomposition reproduces the spectrum {second}")
     return ok
 
 

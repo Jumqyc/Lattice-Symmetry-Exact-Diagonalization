@@ -41,12 +41,11 @@ sectors labelled by momentum, the little group at each momentum, the induced
 representations that complete the classification, and the isotypic projectors
 that produce an orthonormal basis in which the Hamiltonian is block diagonal.
 The treatment allows several orbits per unit cell, an action on the local
-orbitals that is a permutation up to phases, and the internal spin flip.  The
-geometry of a non-symmorphic element is expressible, though the symmetry-resolved
-layer described here assumes symmorphic operations; what the non-symmorphic case
-would require is said in Section~\ref{sec:little}.  The cost of each step is
-stated, and the numerical checks that pin the construction down are collected at
-the end.
+orbitals that is a permutation up to phases, the internal spin flip, and
+non-symmorphic elements: their fractional translations give the little group a
+projective representation, whose characters are read off the central extension of
+the cocycle (Section~\ref{sec:little}).  The cost of each step is stated, and the
+numerical checks that pin the construction down are collected at the end.
 \end{abstract}
 
 \tableofcontents
@@ -71,9 +70,9 @@ the latter is what allows a unit cell with several orbitals and a nontrivial
 action on them. An internal symmetry, the spin flip, commutes with the space
 group; it is resolved as the second factor of
 $G_{\mathrm{latt}}\times\mathbb{Z}_2$, and Section~\ref{sec:spin} treats it.
-The affine elements belong to the geometry layer; the symmetry-resolved
-decomposition below assumes a symmorphic action, and Section~\ref{sec:little}
-says what the non-symmorphic case would need.
+The affine elements are part of the space group: their fractional translations
+make the little group's representation projective, and Section~\ref{sec:little}
+derives the cocycle and the central extension that give its characters.
 
 The decomposition proceeds in two steps, and the two steps are the reason the
 whole thing is practical. Translations form an abelian normal subgroup, so their
@@ -173,9 +172,9 @@ An element of the space group is an affine map of the plane,
 with $R$ orthogonal and $\mathbf{t}$ a translation. The translation part need not
 be a lattice vector: a glide plane is a reflection with
 $\mathbf{t}$ equal to half a lattice vector, and a screw axis is a rotation with
-a fractional translation along the axis. Such elements are expressible in the
-geometry from the start; the symmetry-resolved decomposition below is stated for
-symmorphic operations, for the reason given in Section~\ref{sec:little}.
+a fractional translation along the axis. Such elements are part of the space group from the start; what their fractional
+translation changes in the decomposition is the little group's cocycle, which
+Section~\ref{sec:little} derives.
 Composition is
 \begin{equation}
   (\mathbf{t}_1,R_1)(\mathbf{t}_2,R_2) = (\mathbf{t}_1 + R_1\mathbf{t}_2,\,
@@ -462,10 +461,36 @@ representation.  The projector \eqref{eq:Pi} would then have to be replaced by a
 projection onto the projective irreps of $\Gk$, whose characters carry the factor
 system of the fractional translations.
 
-The geometry layer can represent a non-symmorphic operation, but the
-symmetry-resolved decomposition in this note, and in the implementation, assumes
-symmorphic operations and rejects a non-symmorphic action when the model is
-built.  The projective little-group construction is future work.
+The quotient of the space group by the translations is $\Gpt$, and a choice of
+one affine element $\tilde R$ per coset is a section; the products differ from
+the section by translations,
+\begin{equation}
+  \tilde R\,\tilde S = \mathbf{t}(R,S)\,\widetilde{RS},
+  \qquad
+  \mathbf{t}(R,S) = \mathbf{t}_R + R\,\mathbf{t}_S - \mathbf{t}_{RS},
+  \label{eq:cocycle}
+\end{equation}
+and $\mathbf{t}(R,S)$ is a lattice translation.  The representation carried by a
+sector is then projective: on $\Gk$,
+\begin{equation}
+  U(R)U(S) = \chi_{\mathbf{n}}(\mathbf{t}(R,S))\,U(RS),
+  \qquad
+  \omega_{\mathbf{n}}(R,S) = \chi_{\mathbf{n}}(\mathbf{t}(R,S)),
+  \label{eq:omega}
+\end{equation}
+because the missing translation is exactly what the Bloch phase of the sector
+supplies.  The projector \eqref{eq:Pi} is replaced by the projector onto the
+projective irreps of $\Gk$ with this factor system.
+
+The projective characters are read off the central extension
+$E = \mathbb{Z}_m \times_{\omega} \Gk$: its elements are $(R,j)$ with
+$(R,j)(S,k) = (RS,\, j+k+\mathbf{n}\cdot\mathbf{t}(R,S))$ for the appropriate
+integer exponents, and the irreps of $E$ whose central element acts as
+$\ee^{2\pi\ii/m}$ restrict to the projective irreps of $\Gk$ on $(R,0)$.  The
+extension is an ordinary finite group, so its character table is computed the same
+way as every other one in this note.  At the zone boundary of a glide, where
+$\mathbf{t}(R,R)$ is half a lattice vector and the momentum character is $-1$,
+this gives the familiar $D(R) = \pm\ii$.
 
 \subsection{Induced representations}\label{sec:induced}
 
@@ -764,8 +789,9 @@ checks instead is that the monomial actions are a realization of the group: the
 site permutation and the local monomial at every site have to compose as the
 multiplication table says, which covers the user-supplied
 \texttt{orbital\_mixing}; the spin flip goes through the same check as an element
-of $G\times\mathbb{Z}_2$.  The model is two-dimensional and symmorphic; a
-non-symmorphic action is rejected at construction (Section~\ref{sec:little}).
+of $G\times\mathbb{Z}_2$.  A space group may be given by affine elements: the
+model divides out the translations and keeps the section, whose cocycle is what a
+projective little group needs (Section~\ref{sec:little}).
 
 \item \textbf{Momentum sectors.} Walk the computational basis once into its
 translation orbits: every orbit is collected, its representative is the smallest
@@ -878,6 +904,13 @@ every momentum, which is what catches a wrong matching of the little groups'
 irreps (the union of the spectra would still be right).  For a two-dimensional
 irrep the row-projected block is half the isotypic one, and doubling its spectrum
 reproduces the isotypic block's.
+
+\paragraph{Non-symmorphic.}  A glide on a cell with two sites: on a torus one
+cell tall its square is a supercell translation, the little-group cocycle is
+trivial, and the blocks reproduce the direct spectrum.  On a torus two cells tall
+the little group at the zone boundary has $\omega(g,g) = -1$; its projective
+characters come from the central extension, and the decomposition again
+reproduces the direct spectrum, to $10^{-14}$.
 
 \paragraph{Labels.} Each adapted vector carries a momentum, an irrep label and a
 parity; applying the corresponding operators to it returns the same vector with

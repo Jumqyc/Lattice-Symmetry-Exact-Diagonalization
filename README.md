@@ -44,10 +44,10 @@ tests, where they are the oracle the sparse results are compared against.
 `Model` works in two dimensions only: the point groups are the finite subgroups
 of O(2) built by `geometry.twod`.  A space group may be given as affine elements
 -- a rotation plus a fractional translation, which is what a glide or a screw
-is -- and the model builds its quotient by the supercell translations; the
-sectors whose little group has a nontrivial projective cocycle are refused until
-the projective path is implemented, and the ones whose cocycle is trivial are
-decomposed as usual.
+is -- and the model divides out the translations.  A little group whose cocycle
+is trivial is projected as usual; one with a nontrivial cocycle is projected
+with the projective characters of its central extension, so the glide's zone
+boundary is resolved rather than refused.
 
 The kernel numbers states with an `int` and packs an orbit's translation into one
 byte of the same word: a basis past `2^31` states, a lattice with more than 256
