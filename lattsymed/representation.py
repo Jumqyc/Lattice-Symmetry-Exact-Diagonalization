@@ -123,7 +123,10 @@ class PointGroup:
         self._reflections = tuple(position for position, op in enumerate(self._operations)
                                   if np.linalg.det(op) < 0)
         self.n = len(self._rotations)
-        self._generic = self._name_irreps()
+        #: the canonical character table, one row per irrep, and the mapping from
+        #: this group's labels to the rows: one table, two names for a row
+        self._table = self.group.character_table()
+        self._names = self._name_irreps()
 
     # ── the operations ─────────────────────────────────────────────────────
 
@@ -170,43 +173,42 @@ class PointGroup:
 
     # ── the character table ────────────────────────────────────────────────
 
-    def _name_irreps(self) -> dict[str, np.ndarray]:
+    def _name_irreps(self) -> dict[str, str]:
         '''
         Name the rows of the numeric character table from the group's structure.
 
         Returns:
-            A dict from the generic label to the character of every element; the
+            A dict from the generic label to the canonical label of its row; the
             order is the conventional order of the labels.
         Raises:
             ValueError: if the table cannot be the table of a cyclic or dihedral
                 group -- which cannot happen for a closed list of plane
                 operations, and is a check on the numeric table when it does.
         '''
-        table = self.group.character_table()
         if self._reflections:
-            return self._name_dihedral(table)
-        return self._name_cyclic(table)
+            return self._name_dihedral()
+        return self._name_cyclic()
 
-    def _name_cyclic(self, table: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    def _name_cyclic(self) -> dict[str, str]:
         '''The names of a cyclic group: the power of the rotation generator.'''
         order = len(self._operations)
         generator = self.group.identity if order == 1 else next(
             position for position in self._rotations
             if self._rotation_power(self._operations[position]) == 1)
-        named: dict[str, np.ndarray] = {}
-        for characters in table.values():
+        named: dict[str, str] = {}
+        for canonical, characters in self._table.items():
             value = complex(characters[generator])
             if abs(abs(value) - 1.0) > 1e-6:
                 raise ValueError("a cyclic group has one-dimensional irreps only")
             power = int(round(np.angle(value) * order / (2 * np.pi))) % order
-            named[f'j{power}'] = characters
+            named[f'j{power}'] = canonical
         expected = [f'j{power}' for power in range(order)]
         if set(named) != set(expected):
             raise ValueError(f"the numeric table does not name as a cyclic group: got "
                              f"{sorted(named)}, expected {expected}")
         return {label: named[label] for label in expected}
 
-    def _name_dihedral(self, table: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    def _name_dihedral(self) -> dict[str, str]:
         '''The names of a dihedral group: A1, A2, B1, B2 and the doublets E_j.'''
         n = self.n
         identity = self.group.identity
@@ -214,8 +216,8 @@ class PointGroup:
             position for position in self._rotations
             if self._rotation_power(self._operations[position]) == 1)
         mirror = self._reflections[0]
-        named: dict[str, np.ndarray] = {}
-        for characters in table.values():
+        named: dict[str, str] = {}
+        for canonical, characters in self._table.items():
             dimension = int(round(float(np.real(characters[identity]))))
             chi_rotation = complex(characters[generator])
             chi_mirror = complex(characters[mirror])
@@ -237,7 +239,7 @@ class PointGroup:
             if label in named:
                 raise ValueError(f"two irreps name as {label}: the numeric table is not "
                                  f"that of a dihedral group")
-            named[label] = characters
+            named[label] = canonical
         expected = ['A1', 'A2'] + (['B1', 'B2'] if n % 2 == 0 else []) + \
                    [f'E{power}' for power in range(1, (n - 1) // 2 + 1)]
         if set(named) != set(expected):
@@ -252,7 +254,7 @@ class PointGroup:
         Returns:
             The labels, in the order the table is written.
         '''
-        return list(self._labels) if self._labels else list(self._generic)
+        return list(self._labels) if self._labels else list(self._names)
 
     def index(self, op: np.ndarray) -> int:
         '''
@@ -283,9 +285,9 @@ class PointGroup:
             ValueError: if *irrep* is not a label of this group.
         '''
         label = self._labels[irrep] if self._labels and irrep in self._labels else irrep
-        if label not in self._generic:
+        if label not in self._names:
             raise ValueError(f"Unknown irreducible representation: {irrep}")
-        return complex(self._generic[label][element])
+        return complex(self._table[self._names[label]][element])
 
     def character(self, irrep: str, op: np.ndarray) -> complex:
         '''
@@ -336,11 +338,12 @@ class PointGroup:
                 two-dimensional irrep is asked of a group that has none.
         '''
         label = self._labels[irrep] if self._labels and irrep in self._labels else irrep
-        if label not in self._generic:
+        if label not in self._names:
             raise ValueError(f"Unknown irreducible representation: {irrep}")
         dimension = self.irrep_dim(irrep)
         if dimension == 1:
-            return np.array([self._generic[label][element]
+            characters = self._table[self._names[label]]
+            return np.array([characters[element]
                              for element in range(len(self._operations))], dtype=complex)
         if not self._reflections:
             raise ValueError(f"the irrep {irrep!r} is two-dimensional, but a cyclic group "

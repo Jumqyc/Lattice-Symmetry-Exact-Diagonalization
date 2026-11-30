@@ -116,11 +116,20 @@ class Model:
     The model owns the lattice geometry, the point group and the local action of
     a rotation on every species' orbitals.  ``add_coupling`` adds a coupling seed
     and its orbit under the declared lattice group, so the Hamiltonian commutes
-    with that group by construction; the constructor checks that the
-    point-group action is a representation, and the couplings have to give a
-    Hermitian operator, which the decomposition checks before it runs.
-    ``build_sectors`` and ``spectra`` return the symmetry-resolved blocks and
-    their levels.
+    with that group by construction; the constructor checks that the monomial
+    actions realize the group -- the site permutation and the local monomial at
+    every site -- and the couplings have to give a Hermitian operator, which the
+    decomposition checks before it runs.  ``build_sectors`` and ``spectra``
+    return the symmetry-resolved blocks and their levels.
+
+    Distinct group elements can act alike on a small torus: a rotation can fix
+    every site, and then its monomial action is the identity's.  The model
+    therefore keeps one geometric action and one monomial action per *distinct*
+    mapping (``actions`` and ``hilbert``) and ``_representative`` says which of
+    them each group element stands for; the character table keeps the group's
+    own size.  The fractional translation of a non-symmorphic element is in
+    ``point_translations``, and the section it forms over the quotient is what
+    the little group's cocycle is computed from.
     '''
     def __init__(self,
                  phys_dim: int,
@@ -214,18 +223,19 @@ class Model:
                 raise ValueError(f"orbital_mixing names species that do not occur: {sorted(unknown)}.")
 
         # ── point-group actions: geometry -> permutation of the basis ───
+        #: the geometric action of every distinct mapping, and the monomial
+        #: action on the computational basis that realizes it
         self.actions: list[AffineAction] = []
-        self.site_perms: list[Permutation] = []
+        self.hilbert: list[MonomialAction] = []
         #: for every element of the group, the index of the action that stands for it
         self._representative: list[int] = []
-        self.local: list[list[tuple[np.ndarray, np.ndarray] | None]] = []
 
-        def element_of(perm, local):
-            '''The action of one element, as a hashable value.'''
-            return (tuple(perm.perm),
+        def element_of(monomial: MonomialAction):
+            '''A monomial action as a hashable value.'''
+            return (tuple(monomial.site.perm),
                     tuple(None if item is None else
                           (tuple(item[0]), tuple(np.round(item[1], 8)))
-                          for item in local))
+                          for item in monomial.local))
 
         for position, op in enumerate(operations):
             action = AffineAction(np.asarray(op, dtype=float),
@@ -234,28 +244,22 @@ class Model:
             # the orbital action is given per species; the site's species picks it
             by_species = {sp: self._canonical_local(extract_monomial(mixing(action.rotation)))
                           for sp, mixing in (orbital_mixing or {}).items()}
-            local = [by_species.get(species) for species in self.species]
+            monomial = MonomialAction(
+                perm, [by_species.get(species) for species in self.species])
             # Two operations are the same action only when both the site
             # permutation and the local action agree -- on a small torus
             # distinct rotations can act alike.  The first of them keeps the
             # action, and every later element of the group is recorded as
             # pointing at it, so the group keeps its own size for the character
             # tables while the action stays one per distinct mapping.
-            same = next((index for index, (other_perm, other_local)
-                         in enumerate(zip(self.site_perms, self.local))
-                         if element_of(other_perm, other_local) == element_of(perm, local)),
-                        None)
+            same = next((index for index, other in enumerate(self.hilbert)
+                         if element_of(other) == element_of(monomial)), None)
             if same is not None:
                 self._representative.append(same)
                 continue
-            self._representative.append(len(self.actions))
+            self._representative.append(len(self.hilbert))
             self.actions.append(action)
-            self.site_perms.append(perm)
-            self.local.append(local)
-
-        self.hilbert: list[MonomialAction] = [
-            MonomialAction(perm, local)
-            for perm, local in zip(self.site_perms, self.local)]
+            self.hilbert.append(monomial)
 
         self._check_actions(
             self.point_group.group,
@@ -661,7 +665,7 @@ class Model:
 
     def _permutation(self, t: tuple[int, ...], r_idx: int) -> Permutation:
         '''The site permutation of the lattice-group element ``(t, r)``, ``U_t U_r``.'''
-        return self._translation_perm(t) * self.site_perms[r_idx]
+        return self._translation_perm(t) * self.hilbert[r_idx].site
 
     # ── Two-step projection ────────────────────────────────────────────────
 
