@@ -20,14 +20,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import product
-from typing import Iterator, Optional
+from typing import TYPE_CHECKING, Iterator, Optional
 
-import matplotlib.pyplot as plt
 import numpy as np
 from numpy.typing import NDArray
 
-from .base import LatticeAction, PointGroup
-from .representation import _right_coset_representatives, _unique_ops
+
+if TYPE_CHECKING:                    # pragma: no cover - typing only
+    import matplotlib.pyplot as plt
 
 
 # positions are compared after rounding to this many decimals; a symmetry
@@ -47,7 +47,6 @@ class TranslationGroup:
     def __init__(self, Nvec: tuple[int, ...],
                  cell_vectors: np.ndarray):
         self.Nvec = Nvec
-        self.dim = len(Nvec)
         self.cell_vectors = cell_vectors
 
     def __len__(self) -> int:
@@ -134,29 +133,6 @@ def preserves_momentum(op: np.ndarray, k: tuple[int, ...],
     return bool(np.all((M.T @ label - label) % np.asarray(Nvec, dtype=int) == 0))
 
 
-def little_group_operations(point_group: PointGroup, k: tuple[int, ...],
-                 supercell_vectors: np.ndarray, Nvec: np.ndarray
-                 ) -> tuple[list[np.ndarray], list[np.ndarray]]:
-    '''
-    Little group of the momentum label *k*, plus coset representatives.
-
-    Args:
-        point_group: the full point group.
-        k: momentum label, an integer tuple.
-        supercell_vectors: rows are the supercell vectors.
-        Nvec: multiplicities of the unit cell vectors.
-    Returns:
-        (G_k, coset_reps): the subgroup of operations that leave *k*
-        invariant and a list of representatives of the right cosets
-        ``G_k \\ G_pt``.
-    '''
-    ops = _unique_ops(list(point_group))
-    preserving = [op for op in ops
-                  if preserves_momentum(op, k, supercell_vectors, Nvec)]
-    coset_reps = _right_coset_representatives(ops, preserving)
-    return preserving, coset_reps
-
-
 class Lattice:
     '''
     Geometry of the finite lattice: the supercell, its sites and an exact
@@ -189,7 +165,7 @@ class Lattice:
                 multiplicity is not a positive integer, or if two sites of the
                 same type share a position.
         '''
-        self.spatial_dim = len(supercell_info[0])
+        self.spatial_dim = len(supercell_info[0][0])
 
         if not all(isinstance(vec, np.ndarray) for vec, _ in supercell_info):
             raise TypeError("All supercell vectors must be numpy arrays.")
@@ -269,6 +245,8 @@ class Lattice:
         Returns:
             The axes.
         '''
+        import matplotlib.pyplot as plt      # only the plot needs it
+
         if ax is None:
             _, ax = plt.subplots(figsize=(6, 6))
         if extend:
@@ -301,17 +279,23 @@ class Lattice:
             center_pos = np.asarray(center)
         self.extended_cell = [(pos - center_pos, s, idx) for pos, s, idx in self.extended_cell]
         self.unit_cell_idx = [(pos - center_pos, s, idx) for pos, s, idx in self.unit_cell_idx]
+        # the lookup is keyed by position, so it has to be rebuilt from the moved
+        # coordinates: a stale one answers every operation with the old labelling
+        self._site_lookup = {(s, self.position_key(pos)): idx
+                             for pos, s, idx in self.unit_cell_idx}
 
 
 @dataclass(frozen=True)
-class AffineAction(LatticeAction):
+class AffineAction:
     '''
     One element of the space group:  x -> R x + t.
 
     ``translation`` is the fractional part of the operation.  It vanishes for
     every element of a symmorphic space group; it is what makes a glide plane
-    or a screw axis expressible, since such an operation is a rotation plus a
-    non-lattice translation.
+    or a screw axis expressible in the geometry layer, since such an operation is
+    a rotation plus a non-lattice translation.  The symmetry-resolved
+    decomposition is for symmorphic operations: Model rejects a non-symmorphic
+    point group explicitly.
 
     Attributes:
         rotation: ``(d, d)`` orthogonal matrix.
@@ -326,7 +310,7 @@ class AffineAction(LatticeAction):
         Build an action from the bare coordinate matrix stored by a point group.
 
         Args:
-            op: a ``(d, d)`` matrix, or a scalar for the trivial group.
+            op: a ``(d, d)`` rotation matrix.
             spatial_dim: expected spatial dimension.
         Returns:
             The action, with a zero translation.
@@ -346,10 +330,6 @@ class AffineAction(LatticeAction):
             raise TypeError("Can only compose with another AffineAction.")
         return AffineAction(self.rotation @ other.rotation,
                             self.translation + self.rotation @ other.translation)
-
-    def inverse(self) -> 'AffineAction':
-        '''The inverse element ``(R,t)^{-1} = (Rᵀ, -Rᵀt)``.'''
-        return AffineAction(self.rotation.T, -self.rotation.T @ self.translation)
 
     def apply(self, pos: np.ndarray) -> np.ndarray:
         '''``x -> R x + t``.'''

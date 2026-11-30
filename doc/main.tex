@@ -41,9 +41,12 @@ sectors labelled by momentum, the little group at each momentum, the induced
 representations that complete the classification, and the isotypic projectors
 that produce an orthonormal basis in which the Hamiltonian is block diagonal.
 The treatment allows several orbits per unit cell, an action on the local
-orbitals that is a permutation up to phases, non-symmorphic elements, and the
-internal spin flip. The cost of each step is stated, and the numerical checks
-that pin the construction down are collected at the end.
+orbitals that is a permutation up to phases, and the internal spin flip.  The
+geometry of a non-symmorphic element is expressible, though the symmetry-resolved
+layer described here assumes symmorphic operations; what the non-symmorphic case
+would require is said in Section~\ref{sec:little}.  The cost of each step is
+stated, and the numerical checks that pin the construction down are collected at
+the end.
 \end{abstract}
 
 \tableofcontents
@@ -56,18 +59,19 @@ Hamiltonian between all of them. Nothing about the Schr\"odinger equation
 requires that much work: a symmetry of the Hamiltonian splits the space into
 independent blocks, and a block of dimension $M$ costs $M^3$ instead of $d^{3L}$.
 The purpose of this note is to describe that splitting completely, for the
-symmetry group that a finite lattice actually has, in a form that is neither
-restricted to the cubic lattices of the textbooks nor to the symmorphic
-subgroup.
+symmetry group that a finite lattice actually has, in a form that is not
+restricted to the cubic lattices of the textbooks.
 
 The group in question is the space group of the finite lattice: translations by
-supercell vectors, rotations and reflections that preserve the supercell, and
-the combinations of a rotation with a fractional translation that a glide plane
-or a screw axis provides. It acts on the computational basis by permuting the
-sites and, at every site, by a monomial map on the local states; the latter is
-what allows a unit cell with several orbitals and a nontrivial action on them.
-An internal symmetry, the spin flip, is independent of all this and is treated
-separately.
+supercell vectors, and the rotations and reflections that preserve the supercell,
+together with the combinations of a rotation with a fractional translation that a
+glide plane or a screw axis provides. It acts on the computational basis by
+permuting the sites and, at every site, by a monomial map on the local states;
+the latter is what allows a unit cell with several orbitals and a nontrivial
+action on them. An internal symmetry, the spin flip, is independent of all this
+and is treated separately. The affine elements belong to the geometry layer; the
+symmetry-resolved decomposition below assumes a symmorphic action, and
+Section~\ref{sec:little} says what the non-symmorphic case would need.
 
 The decomposition proceeds in two steps, and the two steps are the reason the
 whole thing is practical. Translations form an abelian normal subgroup, so their
@@ -91,9 +95,10 @@ Sections~\ref{sec:algorithm} and~\ref{sec:checks} state the algorithm with its
 cost and list the numerical evidence that it is correct.
 Section~\ref{sec:pitfalls} collects the mistakes that this construction invites.
 
-Throughout, $d$ is the spatial dimension (mostly $d=2$), and $L$ is the number of
-sites of the finite lattice, which is not the number of unit cells when a cell
-carries several orbits.
+Throughout, $d$ is the spatial dimension; the construction is written for general
+$d$, the implementation works in $d=2$, and that is the case considered here.
+$L$ is the number of sites of the finite lattice, which is not the number of unit
+cells when a cell carries several orbits.
 
 \section{Setting and notation}\label{sec:setting}
 
@@ -166,8 +171,10 @@ An element of the space group is an affine map of the plane,
 with $R$ orthogonal and $\mathbf{t}$ a translation. The translation part need not
 be a lattice vector: a glide plane is a reflection with
 $\mathbf{t}$ equal to half a lattice vector, and a screw axis is a rotation with
-a fractional translation along the axis. Such elements are included from the
-start. Composition is
+a fractional translation along the axis. Such elements are expressible in the
+geometry from the start; the symmetry-resolved decomposition below is stated for
+symmorphic operations, for the reason given in Section~\ref{sec:little}.
+Composition is
 \begin{equation}
   (\mathbf{t}_1,R_1)(\mathbf{t}_2,R_2) = (\mathbf{t}_1 + R_1\mathbf{t}_2,\,
   R_1R_2),
@@ -182,9 +189,10 @@ Pure translations form the abelian subgroup $G_{\mathrm{tr}} \cong \mathbb{Z}_{N
 $G_{\mathrm{latt}}$ form the point group $\Gpt$. For a symmorphic group,
 $\Glatt = \Gtr \rtimes \Gpt$; for a non-symmorphic one the group is not a semidirect
 product, but every element is still a pair $(\mathbf{t},R)$ and the composition
-law \eqref{eq:composition} is unchanged. Nothing below needs the semidirect
-structure except when we count elements, and there the counts are by
-construction.
+law \eqref{eq:composition} is unchanged. The decomposition below assumes a
+symmorphic action, so the little group is an ordinary finite subgroup of $\Gpt$;
+for a non-symmorphic element the corresponding representations are projective,
+and Section~\ref{sec:little} says what that changes.
 
 \subsection{Which elements are symmetries of the finite lattice}
 
@@ -350,11 +358,14 @@ the block is
   \label{eq:Hn}
 \end{equation}
 where the step uses $[H,U(\mathbf{c})] = 0$ and reduces the double sum over
-translations to a single one. In practice one does not evaluate
-\eqref{eq:Hn} element by element: $B_{\mathbf{n}}$ is sparse, with at most
-$|\Gtr|$ entries per column, and $H_{\mathbf{n}} = B_{\mathbf{n}}^{\dagger} H
-B_{\mathbf{n}}$ is formed as a sparse product, whose cost is that of the
-nonzeros of the intermediate $HB_{\mathbf{n}}$.
+translations to a single one.  The matrix $H_{\mathbf{n}}$ is never formed
+densely.  In the implementation $B_{\mathbf{n}}$ is not written down either:
+translations act on the computational basis by permuting it, so a column of
+$B_{\mathbf{n}}$ is one translation orbit together with the character that
+normalizes it, and the product \eqref{eq:Hn} is applied directly in the space of
+those orbit labels (Section~\ref{sec:algorithm}).  The cost is the number of
+nonzeros the product would have, but the two matrices whose product they are stay
+in the orbit-space representation.
 
 \section{The point group at a fixed momentum}\label{sec:little}
 
@@ -439,12 +450,20 @@ monomial matrix, and no dense matrix is needed to store it.
 \subsection{Non-symmorphic elements}
 
 The criterion \eqref{eq:little} uses only $R$, not the translation part of $g$.
-This is not an oversight. The fractional translation of a glide or a screw acts
-on positions and therefore on the labels only through $R$; on states it
-contributes a phase that is already contained in the monomial action
-\eqref{eq:action} and, inside a sector, in the phase \eqref{eq:phased}. So the
-label bookkeeping is exactly as for the symmorphic case, and the non-symmorphic
-character of the element reappears where it belongs, in the phases.
+For a symmorphic group there is no translation part to use.  A glide or a screw
+carries one, and it acts on positions only through $R$, so the label bookkeeping
+above is unchanged and the little group is still a subgroup of $\Gpt$.  What
+changes is the representation: the fractional translation contributes a phase
+that the monomial action of the rotation does not, and the little group at a
+fixed momentum is represented projectively rather than by an ordinary
+representation.  The projector \eqref{eq:Pi} would then have to be replaced by a
+projection onto the projective irreps of $\Gk$, whose characters carry the factor
+system of the fractional translations.
+
+The geometry layer can represent a non-symmorphic operation, but the
+symmetry-resolved decomposition in this note, and in the implementation, assumes
+symmorphic operations and rejects a non-symmorphic action when the model is
+built.  The projective little-group construction is future work.
 
 \subsection{Induced representations}\label{sec:induced}
 
@@ -606,15 +625,18 @@ threshold, which is what makes the threshold safe.
 
 \subsection{The block}
 
-With $V$ the orthonormal basis of the $\alpha$-isotypic component, the block is
+With $V$ the orthonormal basis of the $\alpha$-isotypic component, and $B$ the map
+from the orbit coordinates to the computational basis, the block is
 \begin{equation}
-  H_{\mathbf{n},\alpha} = V^{\dagger}H_{\mathbf{n}}V .
+  H_{\mathbf{n},\alpha} = V^{\dagger}B^{\dagger}HBV .
   \label{eq:block}
 \end{equation}
-Both factors are sparse and every vector of $V$ lives on one orbit, so the block
-comes out sparse as well: for the models in Section~\ref{sec:checks} it holds
-between $0.3\%$ and $16\%$ of its dense entries, the larger lattices being the It is never assembled densely,
-and it is diagonalized without being assembled densely either
+Neither $B$ nor the sector Hamiltonian $B^{\dagger}HB$ is formed densely: the
+product is applied in the orbit space, where a column of $B$ is one translation
+orbit.  Because every column of $V$ is supported on one orbit, the block is
+sparse: for the models in Section~\ref{sec:checks} it holds between $0.3\%$ and
+$16\%$ of its dense entries, the larger lattices being the sparser.  It is either
+built once as a sparse matrix or never built at all and applied matrix-free
 (Section~\ref{sec:algorithm}).
 Since $[H,U(R)] = 0$ and $\Pi_\alpha$ is a projector onto an invariant subspace,
 $H_{\mathbf{n},\alpha}$ is the restriction of $H$ to that subspace, and the
@@ -657,10 +679,13 @@ lattice. The spin flip sends every local state to its mirror image,
   \qquad \bar\sigma = d_{\mathrm{loc}}-1-\sigma ,
   \label{eq:flip}
 \end{equation}
-and it commutes with every space-group element, since it acts on the local state
-at each site and the space group only permutes sites. Hence
-$G = \Glatt\times\mathbb{Z}_2$, and the irreducible representations are the
-products $(\mathbf{n},\alpha)\otimes s$ with $s = \pm1$ the parity.
+and it is local: the sites do not move. It therefore commutes with any pure site
+permutation, but not automatically with a nontrivial local monomial or with the
+Hamiltonian. When $\mathcal{F}$ does commute with every $U(g)$ and with every
+term of $H$, the group is $G = \Glatt\times\mathbb{Z}_2$, and the irreducible
+representations are the products $(\mathbf{n},\alpha)\otimes s$ with $s = \pm1$
+the parity. The implementation checks both commutations and raises when the
+parity is asked for without them.
 
 The charge is not preserved by $\mathcal{F}$: it replaces every local charge by
 $\bar q(\sigma) = q(d_{\mathrm{loc}}-1-\sigma)$, so a state of charge $Q$ is sent
@@ -668,17 +693,18 @@ to one of charge
 \begin{equation}
   Q' = \sum_j \bar q(\sigma_j) .
 \end{equation}
-For a spin model, where $q(\sigma) = \sigma$ and hence
-$\bar q(\sigma) = d_{\mathrm{loc}}-1-\sigma$, this is
-$Q' = L(d_{\mathrm{loc}}-1) - Q$. The spin flip is a symmetry of a fixed charge
-sector only when that sector is mapped onto itself, $Q' = Q$; for the spin model
-this reads
+The sector is mapped onto itself only when $Q' = Q$ for every state in it. The
+common case is $\bar q(\sigma) = c - q(\sigma)$ for one constant $c$ -- the spin
+model $q(\sigma) = \sigma$ has $c = d_{\mathrm{loc}}-1$ -- and then
+$Q' = Lc - Q$, so the condition is
 \begin{equation}
-  2Q = L(d_{\mathrm{loc}}-1).
+  2Q = Lc.
   \label{eq:selfconj}
 \end{equation}
-and outside that case asking for it is an error rather than a symmetry. (In the
-full space it is a symmetry, and it relates the sectors $Q$ and $Q'$.)
+The implementation derives $c$ from \texttt{local\_charge}, not from
+$d_{\mathrm{loc}}$; outside that case asking for the parity is an error rather
+than a symmetry. (In the full space it is a symmetry, and it relates the sectors
+$Q$ and $Q'$.)
 
 Inside a sector, $\mathcal{F}$ is a permutation of the computational basis
 without phases, so it acts on the adapted basis as a phased permutation like any
@@ -701,93 +727,114 @@ structures matter for the cost and are named.
 \begin{enumerate}
 \item \textbf{Basis.} Enumerate the computational basis of the charge sector by a
 depth-first walk over the sites that prunes on the remaining charge, and store
-each state as a packed integer with one field per site. Keep the map from a state
-to its index: a hash table, or a direct table when the code space is small enough.
-The cost is the dimension of the sector, up to a factor $d_{\mathrm{loc}}$.
+each state as a packed integer with one field per site.  The index of a packed
+state is read from a bit vector over the code space -- one bit per word, plus
+rank samples -- when that fits in a few tens of megabytes, and is otherwise
+counted from a table of suffix completions: for every suffix start and every
+reachable remaining charge, how many ways the rest of the lattice can be filled.
+That table is the multinomial generalization of the rank of a combination, and it
+needs a few kilobytes whatever the size of the sector, where a hash table over
+the states would need the sector itself.  The cost is the dimension of the sector,
+up to a factor $d_{\mathrm{loc}}$.
 
 \item \textbf{Actions.} For every element of the group store the site permutation
 and, per site, the local permutation and phase of \eqref{eq:action}. Applying an
 element to a state is then a loop over the sites, with no search.
 
-\item \textbf{Hamiltonian.} Assemble $H$ in the computational basis from the terms
-\eqref{eq:hamiltonian}: for each state, apply each term and accumulate the image
-and its coefficient, then sort and merge equal images. The cost is proportional
-to the number of nonzeros of $H$: at most the dimension, times the number of
-terms, times the largest number of images one term produces, and in practice far
-less than that.
+\item \textbf{Hamiltonian.} $H$ is never assembled.  Each term \eqref{eq:hamiltonian}
+is read once into a table indexed by the local digit: a monomial local operator
+maps one digit to one digit with a coefficient, and anything else is walked over
+its nonzeros.  The product with a vector is then a loop over states and terms --
+for a state, a term produces one image (or a few, for a general local operator),
+and the index of the image is read from the bit vector or computed from the
+source index by the change in the digits.  The work is proportional to the number
+of nonzeros $H$ would have, but the matrix is represented only by the term
+tables, which is what makes the matrix-free path below possible.
 
-\item \textbf{Invariance check.} The couplings \emph{are} the Hamiltonian, so
-what has to hold is that their images under the group are again couplings of the
-model. This is a check and not a repair: the image of every coupling under every
-element is looked for in the list, at a cost of $|\Glatt|$ times the number of
-terms, and a coupling that has none is reported. The alternative, averaging the
-Hamiltonian over the group,
-\begin{equation}
-  H \mapsto \frac{1}{|\Glatt|}\sum_{g\in\Glatt} U(g)\,H\,U(g)^{-1},
-  \label{eq:sym}
-\end{equation}
-is the projector onto the operators that commute with the group; it turns a model
-that does not respect the symmetry into the average of its images, which is a
-different model, and it does so silently. Since a bond list that looks periodic
-may still miss the bonds that close the torus, the check earns its keep: it is
-what turns that class of mistake into an error message.
+\item \textbf{Group action.} The Hamiltonian is built from coupling seeds:
+adding a seed applies every translation and every distinct point-group action to
+it, conjugates the local operators by the monomial local action, and copies the
+seed's coefficient unchanged to every image.  The coupling list is therefore
+closed under the group by construction, and the contract is one seed per orbit;
+a model that should not be invariant under the declared group is written with a
+smaller group, not with a literal non-invariant term.  What the constructor
+checks instead is that the point-group action is a representation: the operations
+are closed under multiplication and contain the identity, every operation
+permutes the sites, and the local monomial matrices compose correctly, including
+the user-supplied \texttt{orbital\_mixing}.  The model is two-dimensional and
+symmorphic; a non-symmorphic action is rejected at construction
+(Section~\ref{sec:little}).
 
-\item \textbf{Momentum sectors.} For every $\mathbf{n}$, walk the translation
-orbits once: for each representative apply the translations, accumulate the
-column \eqref{eq:adapt} with its phases, normalize, and discard it if the norm
-\eqref{eq:norm} vanishes. Per momentum the cost is $|\Gtr|$ state actions per
-orbit, that is $|\Gtr|$ times the dimension of the charge sector, so $|\Gtr|^{2}$
-times the dimension over the whole Brillouin zone.
+\item \textbf{Momentum sectors.} Walk the computational basis once into its
+translation orbits: every orbit is collected, its representative is the smallest
+packed word in it, and the translation that reaches each of its states is
+recorded.  The normalized momentum column \eqref{eq:adapt} is that orbit with
+those phases, and a momentum sector keeps the orbits whose character does not
+vanish on the stabilizer.  The walk costs $|\Gtr|$ state actions per orbit, that
+is at most $|\Gtr|$ times the dimension of the charge sector for the whole
+Brillouin zone; restricting the labels to one momentum is a pass over the orbits,
+not a second walk over the basis.
 
-\item \textbf{Sector Hamiltonians.} Form $H_{\mathbf{n}} =
-B_{\mathbf{n}}^{\dagger}HB_{\mathbf{n}}$ as a sparse product, column by column;
-never form the dense $B_{\mathbf{n}}$. The work is the number of nonzeros of the
-intermediate $HB_{\mathbf{n}}$, that is the length of a column of
-$B_{\mathbf{n}}$ times the number of rows it reaches, summed over the columns;
-in practice the columns are short and this step is far cheaper than the
-assembly of $H$ itself.
+\item \textbf{Orbit space.} Inside a momentum sector the adapted vectors are kept
+as coefficients on the translation orbits, one coordinate per orbit, and a
+little-group element acts on those coordinates by a phased permutation read off
+the orbit labels.  The sector Hamiltonian $B^{\dagger}HB$ is never formed.  A
+sector vector is either expanded into the computational basis, the terms applied,
+and the result projected back (the matrix-free path), or the block
+$V^{\dagger}B^{\dagger}HBV$ is written down once, column by column: the adapted
+vectors are expanded into their states, the Hamiltonian is applied to each
+column, and every image is scattered through the same listing (the cached path).
+The price of the cached path against first forming $B^{\dagger}HB$ is $|\Gk|$
+times the term applications, since an adapted vector is delocalized over the
+little group; the saving is the sector Hamiltonian itself, which is the object
+that does not fit once the lattice gets large.
 
 \item \textbf{Little group and phases.} For each momentum, select the operations
 that satisfy \eqref{eq:little} and compute their phased permutation
-\eqref{eq:phased} on the sector columns. If an operation in the little group
-sends a column outside the sector, the construction has a defect and this is
-where it shows: the code raises rather than continuing.
+\eqref{eq:phased} on the orbit coordinates.  The phase is the local monomial's
+phase times the momentum character of the translation that reaches the image,
+which the orbit labels already record, so no scan over the translation group is
+needed.
 
 \item \textbf{Blocks.} Group the columns into orbits of $\Gk$, project each
-orbit's basis vectors, orthonormalize the images in place so that the number kept
-is the rank \eqref{eq:rank}, and form $V^{\dagger}H_{\mathbf{n}}V$. The result is
-sparse, and it is the last object in the pipeline whose size is set by the
-sector.
+orbit's basis vectors onto the irrep, and orthonormalize the images with two
+passes of modified Gram--Schmidt -- one pass loses orthogonality once the orbit
+is larger than a handful of columns.  The number kept is the rank \eqref{eq:rank},
+which the character fixes; the implementation checks the number against that
+prediction and raises when they disagree.  The result is a sparse $V$, one
+support per orbit, and the block is $V^{\dagger}B^{\dagger}HBV$ from step~6, or
+the same product applied matrix-free.  It is the last object in the pipeline
+whose size is set by the sector.
 
-\item \textbf{Diagonalize.} The blocks are sparse, so the eigensolver is a
-Lanczos recurrence: $H$ is applied to a vector, the recurrence is reorthogonalized
-and the two diagonals of the tridiagonal are all that is kept. The Ritz values
-come from bisection on the inertia count of $T - x$, and the residual of a Ritz
-pair from the last component of its eigenvector, which inverse iteration on the
-tridiagonal supplies; no matrix of the size of the recurrence is formed either.
-Since every step costs more than the one before it, the residual is tested as
-the run goes and the recurrence stops as soon as the requested values have
-converged.
-Two properties of this step decide how it is used. A single-vector recursion
-resolves distinct levels only, so a degenerate multiplet contributes one Ritz
-value and not one per copy; and an unconverged Ritz value is a number between two
-levels rather than an eigenvalue of anything, which is why the residual is tested
-and the call throws instead of returning. Within that contract the returned
-values are eigenvalues, and the lowest of them is the minimum; how many copies of
-each level the sector holds has to be read elsewhere, from the character of the
-Hamiltonian or from a dense solve of a block small enough to afford one.
+\item \textbf{Diagonalize.} The eigensolver is a Lanczos recurrence with full
+reorthogonalization and a thick restart.  The operator is applied through the
+product of step~3 or step~6, and every step is orthogonalized against all the
+stored vectors, twice; that is what keeps a degenerate multiplet trustworthy.
+The recurrence runs in short cycles: at the end of a cycle the wanted Ritz
+vectors and a few extra are kept, the rest are dropped, and the run continues
+with the projected matrix in arrowhead form.  The projected matrix is small -- a
+cycle plus the vectors kept across restarts, a few tens -- and is diagonalized
+directly by cyclic Jacobi rotations, which also return the eigenvectors the
+restart needs.  The residual of a kept vector is the last component of its
+projected eigenvector times the next Lanczos vector, so the convergence test
+survives the restart; an unconverged Ritz value is an error, and the call throws
+rather than returning it.  A single-vector recurrence resolves distinct levels
+only, so an exactly degenerate level contributes one Ritz vector per copy only
+when the restart keeps room for one; how many copies each level has in the sector
+has to be read elsewhere, from the character of the Hamiltonian or from a dense
+solve of a block small enough to afford one.
 \end{enumerate}
 
 The cost of the symmetry machinery is dominated by step~5, which is
-$|\Gtr|$ state actions per orbit, and by step~7, whose largest matrix has the size
+$|\Gtr|$ state actions per orbit, and by step~8, whose largest matrix has the size
 of the little group. Neither grows with the block dimension. What grows is
 step~9: the recurrence is the only part of the procedure whose cost scales
 faster than the number of nonzeros, and it dominates for any lattice on which the
-method is worth using. With full reorthogonalization its cost is
-$\mathcal{O}(m^{2}b)$ for $m$ steps and a block of $b$ columns, which is why it is
-run only as long as the residual requires, and why a restarted recurrence --
-keeping a working set instead of every vector -- is the
-next thing to reach for once the blocks pass a few thousand columns.
+method is worth using.  With full reorthogonalization a cycle of $m$ steps on a
+sector of dimension $N$ costs $\mathcal{O}(m^{2}N)$, which is why the recurrence
+runs in short cycles; the thick restart is what keeps $m$, and the memory of the
+working set, bounded.  A block recurrence would be the natural next step for a
+sector with many nearly degenerate levels.
 
 \section{Numerical checks}\label{sec:checks}
 
@@ -835,7 +882,7 @@ reflections, together with $(n-1)/2$ two-dimensional irreps
 $E_j$ with $\chi_{E_j}(r^m) = 2\cos(2\pi j m/n)$ on rotations and character $0$ on
 reflections. What the construction does rely on is that the operations really form
 a group: a set of matrices that is not closed produces a meaningless table and
-therefore meaningless sectors, so closure is checked when the group is built.
+therefore meaningless sectors, so closure is checked when the model is built.
 
 \begin{table}[t]
 \centering
@@ -850,12 +897,10 @@ $3\times3$ triangular $D_6$, full space & 108 & 512 & 23 & 38 & 2\,376 (16\%) & 
 $4\times4$ square $D_4$, half filling & 128 & 12\,870 & 42 & 436 & 189\,922 (4.1\%) & 0.52\,s \\
 \bottomrule
 \end{tabular}
-\caption{Sizes and timings for three Heisenberg models, from the assembly of the
-Hamiltonian to the four lowest levels of every block, on one core. The blocks are
-sparse: the last column before the time gives their total number of nonzeros
-against what the same blocks would hold if they were stored densely. For the
-$4\times4$ model, $0.21\,$s is the Hamiltonian, $0.16\,$s the momentum sectors and
-the blocks, and $0.15\,$s the Lanczos recurrence; no dense matrix of the size of a
+\caption{Sizes and timings for three Heisenberg models, from the couplings to the
+four lowest levels of every block, on one core. The blocks are sparse: the last
+column before the time gives their total number of nonzeros against what the same
+blocks would hold if they were stored densely; no dense matrix of the size of a
 sector is ever formed.}
 \label{tab:sizes}
 \end{table}
@@ -879,15 +924,20 @@ permutations \eqref{eq:phased}. Replacing the phases by one makes the blocks
 Hermitian and plausible, and shifts the spectrum by an amount of order the
 bandwidth, $1.8$ on the $3\times3$ square lattice with $D_4$.
 
-\item \emph{A model that the group does not actually leave invariant.} The
-symmetrisation \eqref{eq:sym} repairs an asymmetric input by averaging it, which
-makes the output invariant but changes the model. A bond list that looks
-periodic may not be: an ordering guard such as ``keep the bond if the first site
-has the smaller index'' drops exactly the bonds that close the torus, and the raw
-Hamiltonian is then neither translation nor point-group invariant. Symmetrising
-it produces the average of an open lattice, which is a different model.
-Comparing \eqref{eq:sym} with its input costs one sparse subtraction and detects
-this at once.
+\item \emph{A model that the group does not actually leave invariant.} A literal
+term of a model that is not invariant cannot be added any more: a coupling is a
+seed and its images under the whole group are added with it, so the coupling list
+is invariant by construction. The failure mode has changed shape. A bond list
+that looks periodic may not be -- an ordering guard such as ``keep the bond if
+the first site has the smaller index'' drops exactly the bonds that close the
+torus -- and if the intended model is an open or otherwise asymmetric one, the
+answer is a smaller group, not a term that breaks the declared symmetry. Adding
+the asymmetric bond as a seed does not keep it: its orbit is added too, which is
+a different model. Averaging the Hamiltonian over the group has the same defect
+in the other direction: it produces the average of the images, silently.  The
+constructor checks the point-group action is a representation, which is what the
+orbit construction relies on; it does not check that the seed list is the model
+the user meant.
 
 \item \emph{A non-monomial local action.} If the local representation is not
 monomial in the chosen basis, the image of a basis state is a superposition and
@@ -895,8 +945,10 @@ the adapted basis is not what the construction assumes. The cure is a change of
 local basis, not a change of algorithm.
 
 \item \emph{A forced spin flip.} The spin flip is a symmetry of a charge sector
-only under \eqref{eq:selfconj}. Applying it outside that case produces blocks
-that are not the restriction of $H$ to anything.
+only under \eqref{eq:selfconj}, with the constant read from \texttt{local\_charge},
+and of the Hamiltonian only when it commutes with every term and with the group.
+Applying it outside either case produces blocks that are not the restriction of
+$H$ to anything, so the implementation raises instead.
 
 \item \emph{Lanczos without a residual test.} See step~9 above. An unconverged
 Ritz value is not an eigenvalue, and a converged recursion still reports one
@@ -916,10 +968,10 @@ restores the whole star. The second is that the cost of the symmetry machinery i
 independent of the size of the blocks: it is set by the number of states, the
 number of translations and the order of the little group, and it produces blocks
 that hold a few per cent of their dense entries. What remains is the recurrence,
-whose cost grows with the square of its length; a restarted recurrence, a block
-recurrence, or a matrix-free block that is never assembled at all are the natural
-next steps, and all three are changes to the solver rather than to the
-decomposition.
+whose cost grows with the square of its length; the thick restart already bounds
+its working set, and a block recurrence -- a solver change, not a change to the
+decomposition -- is the natural next step for a sector with many nearly
+degenerate levels.
 
 \bibliographystyle{plain}
 \bibliography{bib}

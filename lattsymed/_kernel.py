@@ -96,7 +96,7 @@ def monomial_of(model: 'Model', action) -> '_ext.MonomialAction':
 
     Args:
         model: the model.
-        action: a :class:`hilbert_action.HilbertAction`.
+        action: a monomial action, :class:`hilbert_action.MonomialAction`.
     Returns:
         The site permutation, and the local permutation and phase of every
         site and local state.  A species without a local part gets the identity.
@@ -132,23 +132,6 @@ def translations(model: 'Model') -> list:
             for t in model.tr_group]
 
 
-def hilbert_index(model: 'Model', op) -> int:
-    '''
-    Index of the point-group action that belongs to an operation matrix.
-
-    Args:
-        model: the model.
-        op: an operation of ``model.point_group``.
-    Returns:
-        The index into ``model.hilbert``.
-    Raises:
-        ValueError: if the operation is not part of the model.
-    '''
-    return model._action_index(op)
-
-
-
-
 # ── sparse results, as scipy matrices ─────────────────────────────────────────
 
 def to_scipy(matrix) -> sp.csr_matrix:
@@ -169,18 +152,6 @@ def to_scipy(matrix) -> sp.csr_matrix:
 
 
 # ── the sector decomposition ──────────────────────────────────────────────────
-
-def _threads(threads: Optional[int] = None) -> int:
-    '''
-    The thread count to hand the kernel.
-
-    Args:
-        threads: an explicit count, or None for one thread per hardware thread.
-    Returns:
-        The count, where 0 means one per hardware thread.
-    '''
-    return int(threads or 0)
-
 
 def _identity_permutation(count: int) -> '_ext.PhasedPermutation':
     '''The identity as a phased permutation of *count* columns.'''
@@ -216,7 +187,6 @@ def _isotypic(actions: list, characters: list, flip, parity, dim: int, count: in
         parity: the eigenvalue of the spin flip, or None.
         dim: dimension of the irrep.
         count: number of orbits in the sector.
-        threads: workers for the projection.
     Returns:
         The orthonormal adapted vectors, one entry per orbit.
     '''
@@ -230,6 +200,26 @@ def _isotypic(actions: list, characters: list, flip, parity, dim: int, count: in
     return _ext.isotypic_basis(both, both_characters, dim, count, threads)
 
 
+def _setup(model: 'Model', sztot: Optional[int], spin_flip: bool) -> tuple:
+    '''
+    The objects every sector of one call shares: basis, terms, orbits, spin flip.
+
+    Args:
+        model: the model.
+        sztot: total charge, or None for the whole space.
+        spin_flip: whether the spin flip is resolved.
+    Returns:
+        ``(basis, terms, orbits, spin)``: the computational basis, the terms of
+        the Hamiltonian, the translation orbit labels of the whole basis, and the
+        spin flip as a kernel action (None when it is not resolved).
+    '''
+    basis = basis_of(model, sztot)
+    terms = coupling_terms(model)
+    orbits = _ext.sector_map(basis, translations(model))
+    spin = monomial_of(model, model._spin_flip_action()) if spin_flip else None
+    return basis, terms, orbits, spin
+
+
 def _momentum_setup(model: 'Model', basis, orbits, spec, spin) -> tuple:
     '''
     What one momentum needs, computed once for all of its irreps.
@@ -241,32 +231,31 @@ def _momentum_setup(model: 'Model', basis, orbits, spec, spin) -> tuple:
         spec: a sector of that momentum, for its character.
         spin: the spin flip as a kernel action, or None.
     Returns:
-        ``(sector, characters, actions, flip, little)``: the orbit labels restricted
-        to the momentum, its character at every translation, the little group acting
-        on the labels, the spin flip acting on them, and the little group itself.
+        ``(sector, characters, actions, flip)``: the orbit labels restricted to
+        the momentum, its character at every translation, the little group acting
+        on the labels, and the spin flip acting on them.
     '''
     characters = [complex(value) for value in spec.translation_characters]
     sector = _ext.sector_subset(orbits, characters)
     little, _ = model.little_group(spec.key[0])
-    ops = list(little)
     if sector.orbits == 0:
-        return sector, characters, [], None, little
-    if len(ops) == 1:
+        return sector, characters, [], None
+    if len(little) == 1:
         actions = [_identity_permutation(sector.orbits)]
     else:
         actions = [_ext.action_on_orbits(
-            basis, sector, monomial_of(model, model.hilbert[hilbert_index(model, op)]),
-            characters) for op in ops]
+            basis, sector, monomial_of(model, model._action_for(int(element))),
+            characters) for element in little.embedding]
     flip = None
     if spin is not None:
         flip = _ext.action_on_orbits(basis, sector, spin, characters)
-    return sector, characters, actions, flip, little
+    return sector, characters, actions, flip
 
 
-def sector_pieces(model: 'Model', basis, orbits, spin, spin_flip: bool, threads: int,
+def sector_pieces(model: 'Model', basis, orbits, spin, spin_flip: bool,
                   sztot: Optional[int] = None):
     '''
-    One sector at a time, from the sector and the character of the whole group.
+    One sector at a time, from the sector and its translation character.
 
     Args:
         model: the model.
@@ -274,11 +263,10 @@ def sector_pieces(model: 'Model', basis, orbits, spin, spin_flip: bool, threads:
         orbits: the orbit labels of the whole basis, from ``sector_map``.
         spin: the spin flip as a kernel action, or None.
         spin_flip: whether the spin flip is resolved.
-        threads: workers for the projection.
         sztot: total charge, or None for the whole space.
     Yields:
-        ``(spec, sector, characters, vectors)``: the sector together with the
-        character of the whole group, the orbit labels it lives on and its adapted
+        ``(spec, sector, characters, vectors)``: the sector together with its
+        translation character, the orbit labels it lives on and its adapted
         vectors.
     '''
     setup = {}
@@ -286,19 +274,19 @@ def sector_pieces(model: 'Model', basis, orbits, spin, spin_flip: bool, threads:
         k = spec.key[0]
         if k not in setup:
             setup[k] = _momentum_setup(model, basis, orbits, spec, spin)
-        sector, characters, actions, flip, little = setup[k]
+        sector, characters, actions, flip = setup[k]
         if sector.orbits == 0:
             continue
         vectors = _isotypic(actions, [complex(value) for value in spec.little_characters],
-                            flip, spec.key[2], little.irrep_dim(spec.key[1]),
-                            sector.orbits, threads)
+                            flip, spec.key[2], spec.little_dim,
+                            sector.orbits, 0)
         if vectors.vectors() == 0:
             continue
         yield spec, sector, characters, vectors
 
 
 def spectra(model: 'Model', count: int = 5, sztot: Optional[int] = None,
-            spin_flip: bool = False, threads: int = 0, cache: bool = True) -> dict:
+            spin_flip: bool = False, cache: bool = True) -> dict:
     '''
     The lowest levels of every sector.
 
@@ -313,31 +301,22 @@ def spectra(model: 'Model', count: int = 5, sztot: Optional[int] = None,
         count: how many levels per sector.
         sztot: total charge, or None for the whole space.
         spin_flip: if True, resolve the spin-flip parity as well.
-        threads: workers for the kernels; 0 means one per core.
-        cache: build the block of a sector once, or apply it matrix-free.
+        cache: build the sector's block once, or apply the same operator
+            matrix-free; the levels are those of the same operator either way.
     Returns:
         A dict keyed by ``(k, alpha, s)`` of the eigenvalues, ascending.
     '''
     require()
-    basis = basis_of(model, sztot)
-    terms = coupling_terms(model)
-    orbits = _ext.sector_map(basis, globals()["translations"](model))
-    spin = monomial_of(model, model._spin_flip_action()) if spin_flip else None
+    basis, terms, orbits, spin = _setup(model, sztot, spin_flip)
     out = {}
     for spec, sector, characters, vectors in sector_pieces(model, basis, orbits, spin,
-                                                           spin_flip, threads, sztot):
+                                                           spin_flip, sztot):
         asked = min(count, vectors.vectors())
         # a degenerate level needs one vector per copy, and the copies are resolved
         # one cycle at a time, so the budget grows with the request
         budget = max(200, 40 * asked)
-        if cache:
-            block = _ext.sector_block(basis, terms, sector, characters, vectors, threads)
-            out[spec.key] = np.asarray(_ext.lowest_eigenvalues(block, asked, budget))
-        else:
-            out[spec.key] = np.asarray(_ext.lowest_eigenvalues_free(
-                lambda vector: _ext.sector_apply_block(basis, terms, sector, characters,
-                                                          vectors, vector, threads),
-                vectors.vectors(), asked, budget, 1e-10, threads))
+        out[spec.key] = np.asarray(_ext.lowest_eigenvalues_sector(
+            basis, terms, sector, characters, vectors, cache, asked, budget, 1e-10, 0))
     return out
 
 
@@ -358,15 +337,11 @@ def sectors(model: 'Model', sztot: Optional[int] = None, spin_flip: bool = False
         between them.
     '''
     require()
-    basis = basis_of(model, sztot)
-    terms = coupling_terms(model)
-    orbits = _ext.sector_map(basis, globals()["translations"](model))
-    spin = monomial_of(model, model._spin_flip_action()) if spin_flip else None
-    threads = _threads()
+    basis, terms, orbits, spin = _setup(model, sztot, spin_flip)
     out = {}
-    for spec, sector, characters, vectors in sector_pieces(model, basis, orbits, spin, spin_flip,
-                                                           threads, sztot):
-        block = to_scipy(_ext.sector_block(basis, terms, sector, characters, vectors, threads))
-        adapted = to_scipy(_ext.sector_basis(basis, sector, characters, vectors, threads))
+    for spec, sector, characters, vectors in sector_pieces(model, basis, orbits, spin,
+                                                           spin_flip, sztot):
+        block = to_scipy(_ext.sector_block(basis, terms, sector, characters, vectors, 0))
+        adapted = to_scipy(_ext.sector_basis(basis, sector, characters, vectors, 0))
         out[spec.key] = (adapted.tocsr(), block.tocsr())
     return out

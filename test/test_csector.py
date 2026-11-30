@@ -47,14 +47,33 @@ def heisenberg(N, point_group, a1=A1, a2=A2) -> Model:
     directions = [(0, 1), (1, 0)]
     if np.allclose(np.linalg.norm(np.asarray(a1) - np.asarray(a2)), np.linalg.norm(a1)):
         directions.append((1, -1))
-    for i in range(N):
-        for j in range(N):
-            site = i * N + j
-            # each unordered bond is visited once per direction: the wrap bond is
-            # the instance j = N - 1
-            for di, dj in directions:
-                partner = ((i + di) % N) * N + (j + dj) % N
-                model.add_coupling(Coupling(2, (site, partner), (X, X), (Y, Y), (Z, Z)))
+    model.add_coupling(Coupling(2, (0, 1), (X, X), (Y, Y), (Z, Z)))
+    # one seed per orbit: the first bond generates every image under the group;
+    # a direction the group does not mix needs a seed of its own
+    for di, dj in directions[1:]:
+        partner = (di % N) * N + (dj % N)
+        if not any(tuple(sorted(c.sites)) == tuple(sorted((0, partner)))
+                   for c in model.couplings):
+            model.add_coupling(Coupling(2, (0, partner), (X, X), (Y, Y), (Z, Z)))
+    return model
+
+
+def complex_ring(L: int, phi: float = 0.4) -> Model:
+    '''
+    Complex nearest- and next-nearest-neighbour hopping on an L-site ring.
+
+    The Hamiltonian is Hermitian and conserves the charge, but it is not real: a
+    uniform phase on the bonds is not a gauge choice once the next-nearest bonds
+    are there, so the momentum sectors are not symmetric under ``k -> -k``.  A
+    real Hamiltonian cannot tell ``H`` from ``H^T``; this one can.
+    '''
+    model = Model(2, [(A1, L), (A2, 1)], {('A', 0): np.array([0., 0.])})
+    up = np.array([[0., 0.], [1., 0.]], dtype=complex)       # |0> -> |1>
+    down = up.T
+    for distance, phase in ((1, phi), (2, 2 * phi)):
+        model.add_coupling(Coupling(2, (0, distance),
+                                    (np.exp(1j * phase) * up, down),
+                                    (np.exp(-1j * phase) * down, up)))
     return model
 
 
@@ -271,19 +290,75 @@ def test_lanczos(model: Model, sztot, label: str, tol: float = 1e-8,
     return ok
 
 
+def test_thread_exception(verbose: bool = True) -> bool:
+    """
+    A worker exception is rethrown as a Python exception, not a terminate.
+
+    The action and character disagree with the rank they predict, so the
+    isotypic construction raises; with several workers the old parallel range
+    killed the process instead.
+    """
+    identity = _edkern.PhasedPermutation(list(range(4)), [1.0 + 0.0j] * 4)
+    refused = 0
+    for threads in (1, 4):
+        try:
+            _edkern.isotypic_basis([identity, identity], [1.0 + 0.0j, 1.0 + 0.0j],
+                                   2, 4, threads)
+        except RuntimeError:
+            refused += 1
+    ok = refused == 2
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  worker exception is a Python RuntimeError "
+              f"for 1 and 4 threads ({refused}/2)")
+    return ok
+
+
+def test_cache_consistency(model: Model, sztot, label: str, tol: float = 1e-8,
+                           verbose: bool = True) -> bool:
+    """The block and matrix-free paths of ``spectra`` give the same levels."""
+    cached = model.spectra(sztot=sztot, count=2, cache=True)
+    free = model.spectra(sztot=sztot, count=2, cache=False)
+    ok = set(cached) == set(free)
+    worst = 0.0
+    if ok:
+        for key in cached:
+            worst = max(worst, float(np.max(np.abs(np.asarray(cached[key])
+                                                    - np.asarray(free[key])))))
+        ok = worst < tol
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  {label} cache paths: block and matrix-free "
+              f"agree, max difference {worst:.1e}")
+    return ok
+
+
 def main():
     if _edkern is None:
         print('  skipped: the C++ kernel is not built (python cpp/build.py)')
         sys.exit(0)
+    results = [test_thread_exception()]
     for label, builder, sztot in [('3x3 square, D4', lambda: heisenberg(3, twod.D4()), None),
                                   ('3x3 triangular, D6',
                                    lambda: heisenberg(3, twod.D6(), T1, T2), None)]:
         model = builder()
         print(f'── {label} ──')
-        test_term_by_term(model, sztot, label)
-        test_sector_blocks(model, sztot, label)
-        test_lanczos(model, sztot, label)
+        results.append(test_term_by_term(model, sztot, label))
+        results.append(test_sector_blocks(model, sztot, label))
+        results.append(test_lanczos(model, sztot, label))
+        if label == '3x3 square, D4':
+            results.append(test_cache_consistency(model, sztot, label))
         print()
+    # a real Hamiltonian is symmetric, so H and H^T are the same matrix; this one
+    # separates the two paths, and it separates the block from its transpose
+    ring = complex_ring(8)
+    print('── 8-site ring, complex hopping ──')
+    results.append(test_term_by_term(ring, 3, '8-site ring'))
+    results.append(test_sector_blocks(ring, 3, '8-site ring'))
+    results.append(test_cache_consistency(ring, 3, '8-site ring'))
+    print()
+    if not all(results):
+        print('TEST FAILED.')
+        sys.exit(1)
+    print('All C++ sector tests passed.')
 
 
 if __name__ == '__main__':

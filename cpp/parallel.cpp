@@ -2,19 +2,10 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <exception>
 #include <mutex>
 
 namespace ed {
-
-namespace {
-
-// one mutex and two condition variables for the pool: a phase is short, so the
-// handshake between the caller and the workers has to be short as well
-std::mutex pool_mutex;
-std::condition_variable pool_wake;
-std::condition_variable pool_done;
-
-}  // namespace
 
 int worker_count(int tasks, int threads)
 {
@@ -31,6 +22,11 @@ void parallel_ranges(int tasks, const std::function<void(int, int)>& body, int t
         body(0, tasks);
         return;
     }
+    // A throw inside a std::thread body would call std::terminate: catch it there,
+    // keep the first one, and rethrow it on the caller's thread once every worker
+    // has been joined, so a Python exception raised by the body reaches Python.
+    std::mutex failure_mutex;
+    std::exception_ptr failure;
     // contiguous ranges, one per worker: the pieces are equal-sized, so there is
     // nothing for a work queue to balance
     std::vector<std::thread> pool;
@@ -38,13 +34,20 @@ void parallel_ranges(int tasks, const std::function<void(int, int)>& body, int t
     for (int worker = 0; worker < workers; ++worker) {
         const int begin = static_cast<int>(static_cast<long long>(tasks) * worker / workers);
         const int end = static_cast<int>(static_cast<long long>(tasks) * (worker + 1) / workers);
-        pool.emplace_back([&body, begin, end]() { body(begin, end); });
+        pool.emplace_back([&body, &failure_mutex, &failure, begin, end]() {
+            try {
+                body(begin, end);
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(failure_mutex);
+                if (!failure) failure = std::current_exception();
+            }
+        });
     }
     for (std::thread& thread : pool) thread.join();
+    if (failure) std::rethrow_exception(failure);
 }
 
 Workers::Workers(int threads)
-    : mutex_(&pool_mutex), wake_(&pool_wake), done_(&pool_done)
 {
     const int wanted = worker_count(1 << 30, threads);   // the hardware thread count
     for (int index = 1; index < wanted; ++index) threads_.emplace_back([this, index]() { work(index); });
@@ -53,10 +56,10 @@ Workers::Workers(int threads)
 Workers::~Workers()
 {
     {
-        std::lock_guard<std::mutex> lock(*mutex_);
+        std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
     }
-    wake_->notify_all();
+    wake_.notify_all();
     for (std::thread& thread : threads_) thread.join();
 }
 
@@ -68,20 +71,32 @@ void Workers::run(int tasks, const std::function<void(int, int, int)>& body)
         return;
     }
     {
-        std::lock_guard<std::mutex> lock(*mutex_);
+        std::lock_guard<std::mutex> lock(mutex_);
         body_ = &body;
         tasks_ = tasks;
         ranges_ = workers;                            // fixed until the next generation
         pending_ = workers - 1;                       // the caller takes range zero
+        failure_ = nullptr;
         ++generation_;
     }
-    wake_->notify_all();
-    body(0, 0, static_cast<int>(static_cast<long long>(tasks) / workers));
-    {
-        std::unique_lock<std::mutex> lock(*mutex_);
-        done_->wait(lock, [this]() { return pending_ == 0; });
-        body_ = nullptr;
+    wake_.notify_all();
+    // the caller's own range runs here; a throw does not leave the pool halfway
+    // through a generation, it is rethrown once the workers are done
+    std::exception_ptr failure;
+    try {
+        body(0, 0, static_cast<int>(static_cast<long long>(tasks) / workers));
+    } catch (...) {
+        failure = std::current_exception();
     }
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        done_.wait(lock, [this]() { return pending_ == 0; });
+        body_ = nullptr;
+        if (!failure_) failure_ = std::move(failure);
+        failure = std::move(failure_);
+        failure_ = nullptr;
+    }
+    if (failure) std::rethrow_exception(failure);
 }
 
 void Workers::work(int index)
@@ -91,8 +106,8 @@ void Workers::work(int index)
         int begin = 0;
         int end = 0;
         {
-            std::unique_lock<std::mutex> lock(*mutex_);
-            wake_->wait(lock, [&]() { return stopping_ || generation_ != served; });
+            std::unique_lock<std::mutex> lock(mutex_);
+            wake_.wait(lock, [&]() { return stopping_ || generation_ != served; });
             if (stopping_) return;
             served = generation_;
             // ranges_ is read, never recomputed from a count the other workers are
@@ -103,12 +118,18 @@ void Workers::work(int index)
             end = static_cast<int>(static_cast<long long>(tasks_) * (index + 1) / ranges_);
         }
         // the body runs outside the lock, otherwise the workers would take turns
-        (*body_)(index, begin, end);
+        std::exception_ptr failure;
+        try {
+            (*body_)(index, begin, end);
+        } catch (...) {
+            failure = std::current_exception();
+        }
         {
-            std::lock_guard<std::mutex> lock(*mutex_);
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (failure && !failure_) failure_ = std::move(failure);
             --pending_;
         }
-        done_->notify_one();
+        done_.notify_one();
     }
 }
 

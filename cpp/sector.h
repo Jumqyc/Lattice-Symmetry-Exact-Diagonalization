@@ -129,8 +129,11 @@ SectorMap sector_subset(const SectorMap& full, const std::vector<Complex>& chara
  * @detail One row per orbit: the Hamiltonian is applied to the orbit's
  *         representative term by term, and each image contributes to the orbit it
  *         belongs to, weighted by the character at the translation that reaches
- *         it.  No basis matrix and no sector Hamiltonian is ever formed, which is
- *         what lets a lattice too large for either of them be handled.
+ *         it.  A term is applied to a ket, so the entry that comes back is the
+ *         column element; the row element is its conjugate, which is the same
+ *         number for the Hermitian operators this product is for.  No basis matrix
+ *         and no sector Hamiltonian is ever formed, which is what lets a lattice
+ *         too large for either of them be handled.
  * @short The product with one momentum's Hamiltonian, in the space of orbit labels.
  */
 std::vector<Complex> sector_apply(const Basis& basis, const std::vector<CouplingTerm>& couplings,
@@ -198,6 +201,32 @@ std::vector<Complex> sector_apply_block(const Basis& basis,
 SparseMatrix sector_block(const Basis& basis, const std::vector<CouplingTerm>& couplings,
                           const SectorMap& sector, const std::vector<Complex>& characters,
                           const SectorVectors& vectors, int threads = 0);
+
+/**
+ * @param basis the computational basis.
+ * @param couplings the terms of the Hamiltonian.
+ * @param sector the orbit labels of one momentum sector.
+ * @param characters the character of the momentum at every translation.
+ * @param vectors the adapted vectors of one sector, as coefficients on the orbits.
+ * @param cache build the block once, or apply the sector operator matrix-free.
+ * @param count how many eigenvalues, smallest first.
+ * @param iterations the budget, in steps of the recurrence, over all cycles.
+ * @param tolerance convergence threshold on the residual.
+ * @param threads how many workers to use; 0 means one per hardware thread.
+ * @detail One sector is one operator: either its block is written down once and
+ *         diagonalized, or the same product is applied term by term.  The flag
+ *         chooses the materialization, not the meaning of the result; the
+ *         eigenvalues are those of the same operator either way.
+ * @short Lowest eigenvalues of one sector.
+ * @throws std::runtime_error if a requested Ritz value is not converged.
+ */
+std::vector<double> lowest_eigenvalues_sector(const Basis& basis,
+                                              const std::vector<CouplingTerm>& couplings,
+                                              const SectorMap& sector,
+                                              const std::vector<Complex>& characters,
+                                              const SectorVectors& vectors, bool cache,
+                                              int count, int iterations = 200,
+                                              double tolerance = 1e-10, int threads = 0);
 
 /**
  * @param basis the computational basis.

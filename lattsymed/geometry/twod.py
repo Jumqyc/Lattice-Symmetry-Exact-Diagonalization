@@ -1,7 +1,9 @@
+from typing import Iterator
+
 import numpy as np
 
-from .. import representation
-from ..base import PointGroup
+from ..group import FiniteGroup
+from ..representation import PointGroup
 
 
 def rotation(rad: float) -> np.ndarray:
@@ -66,155 +68,60 @@ class CyclicGroup(PointGroup):
     A cyclic group C*n*: *n* rotations and nothing else.
 
     Its irreps are *n* one-dimensional ones, ``'j0' … 'j{n-1}'``, with
-    ``χ_j(r^m) = exp(2πi j m / n)``.
+    ``chi_j(r^m) = exp(2 pi i j m / n)``.  The table is the numeric table of
+    :class:`representation.PointGroup`; the names come from the power of the
+    rotation generator.
     '''
 
-    def __init__(self, operations: list[np.ndarray]):
+    _kind = 'cyclic'
+
+    def __init__(self, operations: list[np.ndarray],
+                 group: 'FiniteGroup | None' = None):
         '''
         Args:
             operations: the rotations of the group, as matrices.
-        '''
-        self._ops = [np.asarray(op, dtype=float) for op in operations]
-        self.n = len(self._ops)
-
-    def __iter__(self):
-        return iter([op.copy() for op in self._ops])
-
-    def __eq__(self, other):
-        if not isinstance(other, CyclicGroup):
-            return NotImplemented
-        return self._key() == other._key()
-
-    def __hash__(self):
-        return hash(self._key())
-
-    def _key(self) -> tuple:
-        '''The operations as a hashable value, for comparison.'''
-        return tuple(representation._matrix_to_flat(op) for op in self._ops)
-
-    @property
-    def order(self) -> int:
-        '''The number of operations, *n*.'''
-        return self.n
-
-    def _rotation_power(self, op: np.ndarray) -> int:
-        '''
-        The power *m* (mod *n*) such that *op* is the rotation by 2πm/n.
-        '''
-        angle = np.arctan2(op[1, 0], op[0, 0]) % (2 * np.pi)
-        return int(round(angle * self.n / (2 * np.pi))) % self.n
-
-    def _irrep_labels(self) -> list[str]:
-        return [f'j{j}' for j in range(self.n)]
-
-    def _character(self, irrep: str, op: np.ndarray) -> complex:
-        '''
-        Character of *irrep* on *op*.
-
-        Args:
-            irrep: one of the labels returned by ``all_irrps``.
-            op: an operation of the group.
-        Returns:
-            The character.
+            group: the multiplication table, when it is already known.
         Raises:
-            ValueError: if *irrep* is not a label of this group.
+            ValueError: if an operation is a reflection, or if the list is not a
+                group.
         '''
-        if irrep not in self._irrep_labels():
-            raise ValueError(f"Unknown irreducible representation: {irrep}")
-        return np.exp(2j * np.pi * int(irrep[1:]) * self._rotation_power(op) / self.n)
+        super().__init__(operations, group)
+        if self._reflections:
+            raise ValueError("a cyclic group is made of rotations only")
 
 
 class DihedralGroup(PointGroup):
     '''
     A dihedral group D*n*: *n* rotations and *n* reflections.
 
-    Its irreps are ``'A1'``, ``'A2'`` (plus ``'B1'``, ``'B2'`` for even *n*) and the
-    two-dimensional ``'E1' …``, with ``χ_{E_j}(r^m) = 2 cos(2π j m / n)`` on rotations
-    and 0 on reflections.  A reflection is written ``σ = σ_0 r^m`` with σ_0 the first
-    reflection of the list; its character is ``(-1)^m`` for ``B1`` and ``-(-1)^m`` for
-    ``B2``.
+    Its irreps are ``'A1'``, ``'A2'`` (plus ``'B1'``, ``'B2'`` for even *n*) and
+    the two-dimensional ``'E1' …``, with ``chi_{E_j}(r^m) = 2 cos(2 pi j m / n)``
+    on rotations and 0 on reflections.  A reflection is written
+    ``sigma = sigma_0 r^m`` with ``sigma_0`` the first reflection of the list; its
+    character is ``(-1)^m`` for ``B1`` and ``-(-1)^m`` for ``B2``.  The table is
+    the numeric table of :class:`representation.PointGroup`; the names come from
+    the characters at the rotation generator and at ``sigma_0``.
     '''
 
-    def __init__(self, operations: list[np.ndarray]):
+    _kind = 'dihedral'
+
+    def __init__(self, operations: list[np.ndarray],
+                 group: 'FiniteGroup | None' = None):
         '''
         Args:
             operations: the rotations and reflections of the group, as matrices.
-        '''
-        self._ops = [np.asarray(op, dtype=float) for op in operations]
-        self._reflections = [op for op in self._ops if np.linalg.det(op) < 0]
-        self.n = len(self._ops) - len(self._reflections)
-
-    def __iter__(self):
-        return iter([op.copy() for op in self._ops])
-
-    def __eq__(self, other):
-        if not isinstance(other, DihedralGroup):
-            return NotImplemented
-        return self._key() == other._key()
-
-    def __hash__(self):
-        return hash(self._key())
-
-    def _key(self) -> tuple:
-        '''The operations as a hashable value, for comparison.'''
-        return tuple(representation._matrix_to_flat(op) for op in self._ops)
-
-    @property
-    def order(self) -> int:
-        '''The number of operations, *2n*.'''
-        return len(self._ops)
-
-    @staticmethod
-    def _is_rotation(op: np.ndarray) -> bool:
-        '''Return True if *op* is a proper rotation (det > 0).'''
-        return np.linalg.det(np.asarray(op, dtype=float)) > 0
-
-    def _rotation_power(self, op: np.ndarray) -> int:
-        '''
-        The power *m* (mod *n*) such that *op* is the rotation by 2πm/n.
-        '''
-        angle = np.arctan2(op[1, 0], op[0, 0]) % (2 * np.pi)
-        return int(round(angle * self.n / (2 * np.pi))) % self.n
-
-    def _irrep_labels(self) -> list[str]:
-        labels = ['A1', 'A2']
-        if self.n % 2 == 0:
-            labels += ['B1', 'B2']
-        return labels + [f'E{j}' for j in range(1, (self.n - 1) // 2 + 1)]
-
-    def _character(self, irrep: str, op: np.ndarray) -> complex:
-        '''
-        Character of *irrep* on *op*.
-
-        Args:
-            irrep: one of the labels returned by ``all_irrps``.
-            op: an operation of the group.
-        Returns:
-            The character.
+            group: the multiplication table, when it is already known.
         Raises:
-            ValueError: if *irrep* is not a label of this group.
+            ValueError: if an operation is not a reflection or a rotation, or if
+                the list is not a group.
         '''
-        if irrep not in self._irrep_labels():
-            raise ValueError(f"Unknown irreducible representation: {irrep}")
-        arr = np.asarray(op, dtype=float)
-        if self._is_rotation(arr):
-            m = self._rotation_power(arr)
-            if irrep in ('A1', 'A2'):
-                return 1.0
-            if irrep in ('B1', 'B2'):
-                return 1.0 if m % 2 == 0 else -1.0
-            return 2.0 * np.cos(2 * np.pi * int(irrep[1:]) * m / self.n)
-        m = self._rotation_power(self._reflections[0] @ arr)
-        if irrep == 'A1':
-            return 1.0
-        if irrep == 'A2':
-            return -1.0
-        if irrep == 'B1':
-            return 1.0 if m % 2 == 0 else -1.0
-        if irrep == 'B2':
-            return -1.0 if m % 2 == 0 else 1.0
-        return 0.0
-
+        super().__init__(operations, group)
+        if not self._reflections:
+            raise ValueError("a dihedral group has reflections")
+        if len(self._reflections) != self.n:
+            raise ValueError(f"a dihedral group has as many reflections as rotations, "
+                             f"got {len(self._reflections)} reflections and {self.n} "
+                             f"rotations")
 
 
 def cyclic_of_order(n: int) -> CyclicGroup:
@@ -239,6 +146,27 @@ def dihedral_of_order(n: int) -> DihedralGroup:
         D*n*.
     '''
     return DihedralGroup(dihedral_operations(n))
+
+
+def group_of_subgroup(subgroup: 'FiniteGroup',
+                      operations: list[np.ndarray]) -> PointGroup:
+    '''
+    The point group of a subgroup whose table is already known.
+
+    Args:
+        subgroup: the multiplication table of the subgroup, its elements in the
+            order of *operations*.
+        operations: the operations of the subgroup, as matrices.
+    Returns:
+        The point group, with the given table and the conventional naming of its
+        kind.
+    Raises:
+        ValueError: if the operations are not a realization of the table, or if
+            the table is not that of a cyclic or dihedral group.
+    '''
+    reflections = sum(1 for op in operations if np.linalg.det(np.asarray(op, dtype=float)) < 0)
+    kind = CyclicGroup if reflections == 0 else DihedralGroup
+    return kind(operations, subgroup)
 
 
 def group_of(operations: list[np.ndarray]) -> PointGroup:

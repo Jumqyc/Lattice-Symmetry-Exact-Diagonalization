@@ -64,7 +64,7 @@ public:
      *         completions -- the multinomial generalization of the binomial
      *         ranking of combinations.  Nothing over the code space is stored, so
      *         the lookup needs the same few kilobytes whether the basis has a
-     *         thousand states or ten billion; it costs a pass over the digits
+     *         thousand states or a hundred million; it costs a pass over the digits
      *         instead of one memory access, which is the trade it makes.  Both
      *         are therefore built when the code space is small enough for the bit
      *         vector -- a few tens of megabytes -- and that path is taken: it is

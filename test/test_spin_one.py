@@ -49,9 +49,8 @@ def ring(length: int, periodic: bool) -> Model:
         periodic: whether the last bond closes the ring.
     Returns:
         The model.  The ring is given one cell per site and the point group of the
-        chain -- the identity and the reflection along it -- because a point group
-        whose action on the sites has a kernel is not supported; the open chain
-        keeps every site in one cell and takes the trivial group.
+        chain -- the identity and the reflection along it; the open chain keeps
+        every site in one cell and takes the trivial group.
     '''
     operators = spin_one()
     if periodic:
@@ -70,8 +69,13 @@ def ring(length: int, periodic: bool) -> Model:
     bonds = [(i, i + 1) for i in range(length - 1)]
     if periodic:
         bonds.append((length - 1, 0))
-    for i, j in bonds:
-        model.add_coupling(Coupling(3, (i, j), *products))
+        # one seed generates the whole uniform ring under the translations and
+        # the reflection; the open chain has no translation orbit and adds its
+        # bonds explicitly
+        model.add_coupling(Coupling(3, (0, 1), *products))
+    else:
+        for i, j in bonds:
+            model.add_coupling(Coupling(3, (i, j), *products))
     return model
 
 
@@ -122,7 +126,7 @@ def test_ring(length: int = 6) -> bool:
                         float(np.vdot(state, squared @ state).real / np.vdot(state, state).real)))
     unique = len(grounds) == 1
     if not grounds:
-        print(f"  FAIL  {label}: no ground state found")
+        print(f"  FAIL  AKLT ring L={length}: no ground state found")
         return False
     key, energy, spin = grounds[0]
     symmetric = str(key[0]) == '(0, 0)' and str(key[1]).startswith('A1')

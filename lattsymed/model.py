@@ -19,9 +19,10 @@ space.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from itertools import product
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional, Sequence, Union
 
 import numpy as np
 from numpy.typing import NDArray
@@ -29,46 +30,51 @@ from scipy.sparse import csr_matrix
 
 from . import _kernel as kernel
 
-from .base import LatticeAction, PointGroup
 from .hilbert_action import MonomialAction, Permutation, extract_monomial, from_lattice_action
 from .lattice_action import (AffineAction, Lattice, TranslationGroup, label_action,
-                            little_group_operations)
-from .representation import TrivialGroup
+                            preserves_momentum)
+from .representation import PointGroup, Subgroup, TrivialGroup
 from .geometry import twod as _twod
 
 
 # key of a sector: (momentum label, little-group irrep, spin-flip parity)
-SectorKey = tuple[tuple[int, ...], Optional[str], Optional[int]]
+SectorKey = tuple[tuple[int, ...], str, Optional[int]]
 
 
 @dataclass
 class SectorSpec:
     '''
-    One sector of the lattice group and the character of the whole group.
+    One sector of the lattice group and the character it carries.
 
-    This is what the decomposition passes around: a sector is a pair ``(k, alpha)``
-    -- a momentum carried by the translations and an irreducible representation of
-    its little group -- and everything the projection needs is the induced
-    character of that pair on the elements of ``G_latt = G_tr x G_pt``, together with
-    the two factors it is built from:
+    A sector is a pair ``(k, alpha)`` -- a momentum carried by the translations
+    and an irreducible representation of its little group -- together with the
+    character on the elements of ``G_latt = G_tr x G_pt`` that pair induces:
 
         chi_{k,alpha}(t, r) = sum_{gamma in G_pt / G_k} chi_k(gamma t) chi~_alpha(gamma r gamma^-1)
 
-    The factors are kept beside the character because the projection applies them
-    separately -- the momentum first, then the little group -- which is what keeps it
-    affordable; the character is what says, in one object, which sector this is.
+    The two factors of that character are kept beside it because the projection
+    applies them separately -- the momentum first, then the little group -- which
+    is what keeps it affordable.  The character itself is the one public object
+    that says which sector this is.
 
     Attributes:
         key: ``(k, alpha, s)``, the momentum label, the little-group irrep and the
             spin-flip parity (None when the spin flip is not resolved).
-        dim: dimension of the sector, ``|G_pt / G_k| * d_alpha``.
-        characters: the induced character on every element of the lattice group,
-            indexed by ``translation * |G_pt| + rotation``.
+        irrep_dim: dimension of the induced representation,
+            ``|G_pt / G_k| * little_dim``.
+        little_dim: dimension ``d_alpha`` of the little-group irrep, the dimension
+            the isotypic projector uses.
+        characters: the character on every element of the lattice group, indexed by
+            ``translation * |G_pt| + rotation``.  When the spin-flip parity is
+            resolved the group is ``G_latt x Z_2``: the array is doubled, the
+            first ``|G_latt|`` entries are the parity ``+1`` block and the second
+            half the parity ``-1`` block.
         translation_characters: the character of the momentum at every translation.
         little_characters: the character of the little group's irrep.
     '''
     key: SectorKey
-    dim: int
+    irrep_dim: int
+    little_dim: int
     characters: NDArray[np.complex128]
     translation_characters: NDArray[np.complex128]
     little_characters: NDArray[np.complex128]
@@ -79,9 +85,8 @@ class Sector:
     One irreducible sector of the Hamiltonian.
 
     Attributes:
-        key: ``(k, alpha, s)``, the momentum label, the little-group irrep
-            (None when the point group is trivial) and the spin-flip parity
-            (None when spin flip is not resolved).
+        key: ``(k, alpha, s)``, the momentum label, the little-group irrep and
+            the spin-flip parity (None when spin flip is not resolved).
         basis: ``(dim_H, dim_sector)`` sparse matrix whose orthonormal columns
             are the adapted basis vectors, in the computational basis.
         hamiltonian: ``(dim_sector, dim_sector)`` sparse Hamiltonian block in
@@ -93,20 +98,28 @@ class Sector:
 
     @property
     def dim(self) -> int:
-        '''Dimension of the sector.'''
+        '''Dimension of the block: its number of adapted basis vectors.'''
         return int(self.basis.shape[1])
 
 
 class Model:
     '''
-    Class representing a lattice structure. 
+    A lattice model: sites, coupling seeds and the symmetry that resolves them.
+
+    The model owns the lattice geometry, the point group and the local action of
+    a rotation on every species' orbitals.  ``add_coupling`` adds a coupling seed
+    and its orbit under the declared lattice group, so the Hamiltonian commutes
+    with that group by construction; the constructor checks that the
+    point-group action is a representation, and the couplings have to give a
+    Hermitian operator, which the decomposition checks before it runs.
+    ``build_sectors`` and ``spectra`` return the symmetry-resolved blocks and
+    their levels.
     '''
-    def __init__(self, 
-                 phys_dim:int,
-                 supercell_info:list[tuple[np.ndarray,int]],
-                 cell_info: dict[tuple[str,int], np.ndarray], 
-                 point_group: Optional[PointGroup] = None,
-                 MAX_EXTENSION = 1,
+    def __init__(self,
+                 phys_dim: int,
+                 supercell_info: list[tuple[np.ndarray, int]],
+                 cell_info: dict[tuple[str, int], np.ndarray],
+                 point_group: Optional[Union[PointGroup, Sequence[np.ndarray]]] = None,
                  orbital_mixing: Optional[dict[str, Callable[[np.ndarray], np.ndarray]]] = None,
                  local_charge: Optional[tuple[int, ...]] = None
                  ):
@@ -124,15 +137,12 @@ class Model:
                 symmetry -- but never sites of different species.  The label is
                 only there to make the key unique.
             point_group: the point group of the lattice; a trivial group when
-                None.  An element is either a bare ``(d, d)`` rotation about the
-                origin, or a full ``LatticeAction`` -- the latter is how a glide
-                plane or a screw axis enters, since those are a rotation plus a
-                fractional translation.  A list of such rotations is wrapped through
-                :func:`lattsymed.geometry.twod.group_of`, which is also how the little
-                groups are built; a bare list of affine actions is not a point group
-                here, because the character tables are read off rotation matrices.
-            MAX_EXTENSION: half-width of the periodically extended copy kept
-                for plotting.
+                None.  A group is a :class:`PointGroup`, or a list of its
+                two-dimensional rotation matrices, which is wrapped through
+                :func:`lattsymed.geometry.twod.group_of`.  Only symmorphic
+                operations are supported: a glide or a screw has a fractional
+                translation, and its little-group representation is projective,
+                which this decomposition does not implement yet.
             orbital_mixing: per species, the local action of a rotation on that
                 species' orbitals, as a function ``rotation -> (d, d) unitary``.
                 The matrix has to be monomial -- one non-zero per column -- so
@@ -145,22 +155,29 @@ class Model:
                 which is the spin or particle number when the local space is a
                 spin degeneracy.
         Raises:
-            ValueError: if the point group contains an operation that is not a
-                symmetry of this finite lattice -- which includes any operation
-                that would exchange sites of different species -- if two of its
-                operations act as the same site permutation, or if it is not
-                closed.
+            ValueError: if the lattice is not two-dimensional, if the point
+                group is not closed or does not contain the identity, if its
+                action on the sites and orbitals is not a representation, or if
+                an operation is not a symmetry of this finite lattice.
         '''
         self.physical_dim = phys_dim
         self.local_charge: tuple[int, ...] = (tuple(range(phys_dim)) if local_charge is None
                                               else tuple(int(c) for c in local_charge))
         if len(self.local_charge) != phys_dim:
             raise ValueError(f"local_charge must have one entry per local state ({phys_dim}).")
-        self.lattice = Lattice(supercell_info, cell_info, MAX_EXTENSION)
+        self.lattice = Lattice(supercell_info, cell_info)
         self.spatial_dim = self.lattice.spatial_dim
-        self.point_group = (TrivialGroup() if point_group is None
-                            else _twod.group_of(point_group)
-                            if _is_matrix_list(point_group) else point_group)
+        if self.spatial_dim != 2:
+            raise ValueError(
+                f"This model supports two-dimensional lattices; got {self.spatial_dim} "
+                "lattice directions.  The point-group tables live in lattsymed.geometry.twod.")
+        self.point_group = self._as_point_group(point_group)
+        # the group's own multiplication table: the integer element is the index
+        # of the operation in the iteration order, so the table is the products
+        operations = list(self.point_group)
+        products = {(first, second): self.point_group.group.multiply(first, second)
+                    for first in range(self.point_group.group.order)
+                    for second in range(self.point_group.group.order)}
 
         # ── translation group and its elementary site permutations ──────
         self.tr_group = TranslationGroup(tuple(int(n) for n in self.lattice.Nvec),
@@ -185,28 +202,25 @@ class Model:
         #: for every element of the group, the index of the action that stands for it
         self._representative: list[int] = []
         self.local: list[dict[str, tuple[np.ndarray, np.ndarray]]] = []
-        for op in self.point_group:
-            # an element is a bare rotation about the origin, or a full affine
-            # action -- which is how a glide or a screw enters
-            action = (op if isinstance(op, LatticeAction)
-                      else AffineAction.from_matrix(op, self.spatial_dim))
+
+        def element_of(perm, local):
+            '''The action of one element, as a hashable value.'''
+            return (tuple(perm.perm),
+                    tuple(sorted((species, tuple(np.round(p, 8)),
+                                  tuple(np.round(phase, 8)))
+                                 for species, (p, phase) in local.items())))
+
+        for op in operations:
+            action = AffineAction.from_matrix(op, self.spatial_dim)
             perm = from_lattice_action(action, self.lattice)   # rejects non-symmetries
             local = {sp: extract_monomial(mixing(action.rotation))
                      for sp, mixing in (orbital_mixing or {}).items()}
-            # two operations are the same element only when both the permutation and
-            # the local action agree: on a small torus a rotation and a translation
-            # can move the sites alike and act differently on the orbitals
-            def element_of(perm, local):
-                return (tuple(perm.perm),
-                        tuple(sorted((species, tuple(np.round(p, 8)),
-                                      tuple(np.round(phase, 8)))
-                                     for species, (p, phase) in local.items())))
-            # Two operations are the same action only when both the permutation and
-            # the local action agree -- on a small torus distinct rotations can act
-            # alike.  The first of them keeps the action, and every later element of
-            # the group is recorded as pointing at it, so the group keeps its own
-            # size for the character tables while the action stays one per distinct
-            # mapping.
+            # Two operations are the same action only when both the site
+            # permutation and the local action agree -- on a small torus
+            # distinct rotations can act alike.  The first of them keeps the
+            # action, and every later element of the group is recorded as
+            # pointing at it, so the group keeps its own size for the character
+            # tables while the action stays one per distinct mapping.
             same = next((index for index, (other_perm, other_local)
                          in enumerate(zip(self.site_perms, self.local))
                          if element_of(other_perm, other_local) == element_of(perm, local)),
@@ -223,18 +237,7 @@ class Model:
             MonomialAction(perm, self.species, local)
             for perm, local in zip(self.site_perms, self.local)]
 
-        # the site permutations must be closed, otherwise this is not a group; they
-        # are integer permutations, so the comparison is exact
-        perms = {tuple(p.perm) for p in self.site_perms}
-        for first in self.site_perms:
-            for second in self.site_perms:
-                if tuple((first * second).perm) not in perms:
-                    raise ValueError(
-                        f"The supplied point group is not closed: the product of two of "
-                        f"its operations is not in the set ({len(self.site_perms)} "
-                        "distinct operations). Complete the group before building the "
-                        "model.")
-
+        self._check_group_action(products)
         self.couplings: list[Coupling] = []
 
     # ── geometry facade: the data lives on self.lattice ─────────────────
@@ -272,22 +275,231 @@ class Model:
 
 
 
-    def add_coupling(self,
-                     coupling: Coupling
-                     ):
+    # ── group action ───────────────────────────────────────────────────────
+
+    @staticmethod
+    def _as_point_group(point_group) -> PointGroup:
+        '''Normalise the point-group argument to a :class:`PointGroup`.'''
+        if point_group is None:
+            return TrivialGroup()
+        if isinstance(point_group, (list, tuple)):
+            if any(isinstance(op, AffineAction) for op in point_group):
+                raise ValueError(
+                    "non-symmorphic operations (a rotation plus a fractional translation) "
+                    "are not supported by the symmetry-resolved decomposition: their "
+                    "little-group representations are projective.  Pass the rotation "
+                    "matrices only; an affine action is a geometry-layer object.")
+            point_group = _twod.group_of(list(point_group))
+        if not isinstance(point_group, PointGroup):
+            raise TypeError(
+                "point_group must be a PointGroup or a list of two-dimensional rotation "
+                "matrices.")
+        operations = list(point_group)
+        if not operations:
+            raise ValueError("the point group must contain at least the identity.")
+        for op in operations:
+            try:
+                shape = np.asarray(op, dtype=float).shape
+            except (TypeError, ValueError):
+                shape = None
+            if shape != (2, 2):
+                raise ValueError(
+                    "every point-group operation must be a 2x2 rotation matrix; affine "
+                    "(non-symmorphic) actions are not supported by the decomposition.")
+        return point_group
+
+    def _local_matrix(self, local) -> np.ndarray:
+        '''The ``(d, d)`` monomial matrix of one species' local action.'''
+        dim = self.physical_dim
+        if local is None:
+            return np.eye(dim, dtype=complex)
+        perm, phase = local
+        matrix = np.zeros((dim, dim), dtype=complex)
+        for source in range(dim):
+            matrix[int(perm[source]), source] = phase[source]
+        return matrix
+
+    def _compose_local(self, first, second):
+        '''The local action of ``L_first L_second``, or None for the identity.'''
+        if first is None and second is None:
+            return None
+        dim = self.physical_dim
+        perm_first = np.arange(dim) if first is None else np.asarray(first[0], dtype=int)
+        phase_first = np.ones(dim) if first is None else np.asarray(first[1], dtype=complex)
+        perm_second = np.arange(dim) if second is None else np.asarray(second[0], dtype=int)
+        phase_second = np.ones(dim) if second is None else np.asarray(second[1], dtype=complex)
+        perm = np.empty(dim, dtype=int)
+        phase = np.empty(dim, dtype=complex)
+        for source in range(dim):
+            middle = int(perm_second[source])
+            perm[source] = perm_first[middle]
+            phase[source] = phase_first[middle] * phase_second[source]
+        return perm, phase
+
+    def _check_group_action(self, products: dict[tuple[int, int], int]) -> None:
+        '''
+        Check that the site permutation and local monomial are a representation.
+
+        The orbit of a coupling is symmetric by construction only when the map
+        from the group to its action is a homomorphism.  The translation part is
+        an affine map on the lattice, so composition is automatic there; the
+        point-group part, and especially a user-supplied ``orbital_mixing``, has
+        to be checked.
+
+        Args:
+            products: the index of the product of every ordered pair.
+        Raises:
+            ValueError: if the composed action is not the action of the product.
+        '''
+        species = set(self.species)
+        for (i, j), k in products.items():
+            first = self._representative[i]
+            second = self._representative[j]
+            target = self._representative[k]
+            composed = self.site_perms[first] * self.site_perms[second]
+            if not np.array_equal(composed.perm, self.site_perms[target].perm):
+                raise ValueError(
+                    "The point group's action on the lattice sites is not a "
+                    f"representation: U[{i}] U[{j}] is not U[{k}].")
+            for name in species:
+                left = self._compose_local(self.local[first].get(name),
+                                           self.local[second].get(name))
+                right = self.local[target].get(name)
+                if left is None and right is None:
+                    continue
+                if left is None or right is None:
+                    raise ValueError(
+                        "The point group's action on the orbitals is not a "
+                        f"representation at species {name!r}: U[{i}] U[{j}] and U[{k}] "
+                        "differ.")
+                if not (np.array_equal(left[0], right[0])
+                        and np.allclose(left[1], right[1], atol=1e-10)):
+                    raise ValueError(
+                        "The point group's action on the orbitals is not a "
+                        f"representation at species {name!r}: U[{i}] U[{j}] and U[{k}] "
+                        "differ.")
+
+    # ── Hamiltonian construction ────────────────────────────────────────────
+
+    @staticmethod
+    def _canonical_term(sites, term):
+        '''A term with its sites ascending and its operators in the same order.'''
+        order = sorted(range(len(sites)), key=lambda index: int(sites[index]))
+        return (tuple(int(sites[index]) for index in order),
+                tuple(np.asarray(term[index], dtype=complex) for index in order))
+
+    def _term_key(self, canonical) -> tuple:
+        '''
+        A hashable key of a canonical term, independent of its site order.
+
+        Two terms on the same site set are the same operator only when their
+        tensor products agree; comparing the site-labelled matrices is not
+        enough, because a group element can exchange the sites and the operators
+        with them.  The tensor product is compared through its factorization:
+        the local operators of a tensor product are fixed up to one scalar per
+        site whose product is one, so each local operator is divided by its first
+        non-zero entry and the product of those entries is kept.  This is exact
+        and stays cheap for any number of sites.
+        '''
+        sites, term = canonical
+        parts = []
+        scale = 1.0 + 0.0j
+        for op in term:
+            operator = np.asarray(op, dtype=complex)
+            nonzero = np.flatnonzero(operator.ravel())
+            if nonzero.size == 0:
+                return (sites, 'zero')
+            first = operator.ravel()[nonzero[0]]
+            scale *= first
+            normal = operator / first
+            parts.append(((np.round(normal.real, 12) + 0.0).tobytes(),
+                          (np.round(normal.imag, 12) + 0.0).tobytes()))
+        return (sites, tuple(parts),
+                np.round(scale.real, 12) + 0.0, np.round(scale.imag, 12) + 0.0)
+
+    def _transform_term(self, action: MonomialAction, sites, term):
+        '''
+        The image of one term under one symmetry action.
+
+        With ``U = P L`` (site permutation followed by the local monomial), the
+        operator on source site ``s`` moves to ``g(s)`` and is conjugated by the
+        local matrix at ``s``:
+
+            U O_s U^dagger = L_s O_s L_s^dagger  on site g(s).
+
+        Args:
+            action: the monomial action of the group element.
+            sites: the sites of the term.
+            term: one operator per site.
+        Returns:
+            The canonical image term.
+        '''
+        image = np.argsort(action.site.perm)
+        moved_sites = [int(image[int(site)]) for site in sites]
+        moved = []
+        for site, operator in zip(sites, term):
+            species = self.species[int(site)]
+            matrix = self._local_matrix(action.local.get(species))
+            moved.append(matrix @ np.asarray(operator, dtype=complex) @ matrix.conj().T)
+        return self._canonical_term(moved_sites, moved)
+
+    def _coupling_orbit(self, coupling: Coupling) -> list:
+        '''
+        Every distinct term image of *coupling* under the lattice group.
+
+        Args:
+            coupling: the seed coupling.
+        Returns:
+            A list of canonical terms, with duplicates removed.
+        '''
+        images = {}
+        for t in self.tr_group:
+            translation = self._translation_perm(t)
+            for action in self.hilbert:
+                combined = action.after_translation(translation)
+                for term in coupling.terms:
+                    canonical = self._transform_term(combined, coupling.sites, term)
+                    images[self._term_key(canonical)] = canonical
+        return list(images.values())
+
+    def add_coupling(self, coupling: Coupling):
+        '''
+        Add a coupling seed and its images under the declared lattice group.
+
+        A ``Coupling`` is a seed: its orbit under every translation and every
+        distinct point-group action is added, with the local operators conjugated
+        by the monomial local action.  The coefficient of the seed is copied
+        unchanged to every image, so a coupling constant is a constant on the
+        whole orbit; add one seed per orbit, not one per image.
+
+        Args:
+            coupling: the seed coupling.
+        Raises:
+            ValueError: if the local dimension differs from the model's, if the
+                sites are empty, repeated, or outside the supercell.
+        '''
         if coupling.phys_dim != self.physical_dim:
             raise ValueError(
                 f"the coupling acts on a local space of dimension {coupling.phys_dim}, "
                 f"the model on one of dimension {self.physical_dim}")
-        if min(coupling.sites) < 0 or max(coupling.sites) >= self.lattice.size_of_unit_cell:
-            raise ValueError(f"Coupling sites {coupling.sites} are out of bounds for unit cell size {self.lattice.size_of_unit_cell}.")
-
-        for i, existing in enumerate(self.couplings):
-            if existing.sites == coupling.sites:
-                self.couplings[i] = existing + coupling
-                return
-
-        self.couplings.append(coupling)
+        sites = tuple(coupling.sites)
+        if not sites:
+            raise ValueError("a coupling must act on at least one site.")
+        if len(set(sites)) != len(sites):
+            raise ValueError("a coupling must name every site at most once.")
+        if min(sites) < 0 or max(sites) >= self.lattice.size_of_unit_cell:
+            raise ValueError(
+                f"Coupling sites {sites} are out of bounds for unit cell size "
+                f"{self.lattice.size_of_unit_cell}.")
+        for image_sites, image_term in self._coupling_orbit(coupling):
+            for index, existing in enumerate(self.couplings):
+                if existing.sites == image_sites:
+                    self.couplings[index] = existing + Coupling(
+                        self.physical_dim, image_sites, image_term)
+                    break
+            else:
+                self.couplings.append(
+                    Coupling(self.physical_dim, image_sites, image_term))
 
 
 
@@ -302,61 +514,41 @@ class Model:
         return perm
 
     def _permutation(self, t: tuple[int, ...], r_idx: int) -> Permutation:
-        '''Compose  φ(t, r) = φ_tr(t) ∘ φ_pt(r)  on the fly.'''
-        n_sites = self.lattice.size_of_unit_cell
-        tr_perm = Permutation(np.arange(n_sites))
-        for i, ti in enumerate(t):
-            if ti:
-                tr_perm = tr_perm * (self._elem_tr_perms[i] ** ti)
-        return tr_perm * self.site_perms[r_idx]
-
-    # ── Orbit ─────────────────────────────────────────────────────────────
-
-    def orbit(self, state: tuple[int, ...],
-              spin_flip: bool = False) -> list[tuple[int, ...]]:
-        '''
-        Compute the orbit of a basis state under the full lattice group
-        G_latt = G_tr ⋊ G_pt.
-
-        Args:
-            state: A tuple of integers representing the initial basis state.
-            spin_flip: If True, also include spin-flipped states.
-        Returns:
-            A sorted list of unique tuples.
-        '''
-        orb = []
-        for t in self.tr_group:
-            for r_idx in range(len(self.hilbert)):
-                perm = self._permutation(t, r_idx)
-                orb.append(tuple(perm(np.array(state))))
-        if spin_flip:
-            flipped = tuple(self.physical_dim - 1 - np.array(state))
-            for t in self.tr_group:
-                for r_idx in range(len(self.hilbert)):
-                    perm = self._permutation(t, r_idx)
-                    orb.append(tuple(perm(np.array(flipped))))
-        return sorted(set(orb))
+        '''The site permutation of the lattice-group element ``(t, r)``, ``U_t U_r``.'''
+        return self._translation_perm(t) * self.site_perms[r_idx]
 
     # ── Two-step projection ────────────────────────────────────────────────
 
-    def little_group(self, k: tuple[int, ...]) -> tuple[PointGroup, list[np.ndarray]]:
+    def little_group(self, k: tuple[int, ...]) -> tuple[Subgroup, list[int]]:
         '''
         Little group of the momentum label *k*, plus one representative per coset.
+
+        The subgroup is read from the point group's own element indices: the
+        operations that leave *k* fixed are a subgroup of the integer group, and
+        the cosets are right cosets of that subgroup in the parent's table.
 
         Args:
             k: momentum label, an integer tuple.
         Returns:
-            (G_k, coset_reps): the subgroup of the point group that leaves *k*
-            invariant, and a list of representatives of the *right* cosets
-            ``G_k \\ G_pt`` (used only by the induced-character test).
+            ``(G_k, coset_reps)``: the subgroup of the point group that leaves
+            *k* invariant, and the parent element of one representative of every
+            *right* coset ``G_k \\ G_pt``.
         '''
-        operations, cosets = little_group_operations(
-            self.point_group, k, self.lattice.supercell_vectors, self.lattice.Nvec)
-        if len(operations) == len(list(self.point_group)):
-            return self.point_group, cosets
-        if len(operations) == 1:
-            return TrivialGroup(), cosets
-        return _twod.group_of(operations), cosets
+        operations = list(self.point_group)
+        group = self.point_group.group
+        preserving = [position for position, op in enumerate(operations)
+                      if preserves_momentum(op, k, self.lattice.supercell_vectors,
+                                            self.lattice.Nvec)]
+        subgroup, embedding = group.subgroup(preserving)
+        cosets = group.right_coset_representatives(preserving)
+        if len(preserving) == len(operations):
+            little = self.point_group
+        elif len(preserving) == 1:
+            little = TrivialGroup()
+        else:
+            little = _twod.group_of_subgroup(
+                subgroup, [operations[position] for position in preserving])
+        return Subgroup(little, embedding), cosets
 
     def _spin_flip_action(self) -> MonomialAction:
         '''
@@ -381,35 +573,38 @@ class Model:
         '''
         Full symmetry-resolved decomposition of the Hamiltonian.
 
-        For every momentum k the little group G_k acts on the momentum-adapted
-        basis by phased permutations; projecting onto its irreps α and
-        (optionally) onto the spin-flip parity s gives orthonormal bases of the
-        sectors ``(k, α[, s])`` and the Hamiltonian blocks in those bases.  The
-        work is done by the kernel through :mod:`kernel`; everything that
-        decides physics -- the little groups, the characters, allowed or
-        forbidden operations -- is settled here before the kernel is called.
+        The Hamiltonian is built from coupling seeds, so it commutes with the
+        declared lattice group by construction (the constructor checks that the
+        group action is a representation).  For every momentum k the little
+        group G_k acts on the momentum-adapted basis by phased permutations;
+        projecting onto its irreps α and (optionally) onto the spin-flip parity
+        s gives orthonormal bases of the sectors ``(k, α[, s])`` and the
+        Hamiltonian blocks in those bases.  The work is done by the kernel
+        through :mod:`kernel`.
 
         Args:
             sztot: If given, work in the sector ``sum(state) == sztot``.
             spin_flip: If True, also resolve the spin-flip parity
                 ``F: σ_i → d-1-σ_i``.
         Returns:
-            A dict keyed by ``(k, alpha, s)`` — ``alpha`` is ``'A'`` when the
-            little group is trivial and ``s`` is None when *spin_flip* is False —
-            of :class:`Sector` objects holding the basis and the block
-            Hamiltonian, both sparse.
+            A dict keyed by ``(k, alpha, s)`` — ``alpha`` is the little-group
+            irrep and ``s`` is None when *spin_flip* is False — of
+            :class:`Sector` objects holding the basis and the block Hamiltonian,
+            both sparse.
         Raises:
-            ValueError: if *spin_flip* is asked for a charge sector that the
-                spin flip does not map onto itself.
+            ValueError: if the Hamiltonian is not Hermitian, if *spin_flip* is
+                asked for a charge sector that the spin flip does not map onto
+                itself, or if the spin flip does not commute with the Hamiltonian
+                or with the lattice group.
         '''
-        self._check_spin_flip_sector(sztot, spin_flip)
-        self.check_symmetry()
+        self._check_hermitian()
+        self._check_spin_flip(sztot, spin_flip)
         built = kernel.sectors(self, sztot, spin_flip)
         return {key: Sector(key=key, basis=basis, hamiltonian=block)
                 for key, (basis, block) in built.items()}
 
     def spectra(self, sztot: Optional[int] = None, count: int = 5,
-                spin_flip: bool = False, threads: int = 0, cache: bool = True
+                spin_flip: bool = False, cache: bool = True
                 ) -> dict[SectorKey, NDArray[np.float64]]:
         '''
         Lowest levels of every sector.
@@ -422,57 +617,122 @@ class Model:
                 list may include higher levels to fill ``count``; for the lowest
                 level alone this is exact.
             spin_flip: If True, also resolve the spin-flip parity.
-            threads: workers for the kernels; 0 means one per core.
-            cache: If True, build each sector's block once and diagonalize it; if
-                False, never build it and apply the product to vectors step by step.
-                The first pays the term applications once and holds the block -- at
-                4x4 half filling 0.45 s against 13.6 s -- and the second holds only
-                the vector, which is what a lattice too large for the block needs.
+            cache: materialize each sector's operator as a sparse block once and
+                diagonalize it, or keep it matrix-free and apply the same operator
+                step by step.  The flag chooses memory against time, not the
+                operator or the result: both paths return the same levels.
         Returns:
             A dict keyed by ``(k, alpha, s)`` of the eigenvalues, ascending.
         Raises:
-            ValueError: if the spin flip is asked for a charge sector it does not
-                preserve, or if the couplings are not closed under the group.
+            ValueError: if the Hamiltonian is not Hermitian, if the spin flip is
+                asked for a charge sector it does not preserve, or if it does not
+                commute with the Hamiltonian and the lattice group.
         '''
-        self._check_spin_flip_sector(sztot, spin_flip)
-        self.check_symmetry()
+        self._check_hermitian()
+        self._check_spin_flip(sztot, spin_flip)
         return kernel.spectra(self, count=count, sztot=sztot, spin_flip=spin_flip,
-                              threads=threads, cache=cache)
+                              cache=cache)
 
     def sector_specs(self, sztot: Optional[int] = None, spin_flip: bool = False
-                     ) -> 'Iterator[SectorSpec]':
+                     ) -> Iterator[SectorSpec]:
         '''
-        Every sector of the charge sector, with the character of the whole group.
+        Every candidate sector of the charge sector, with its character.
+
+        The list is the group-level list ``(k, alpha)`` over every momentum and
+        every little-group irrep; which of them have a non-empty adapted basis is
+        decided by the projection, so some entries may describe a zero-dimensional
+        block.  The kernel skips those.
 
         Args:
             sztot: If given, work in the sector ``sum(state) == sztot``.
             spin_flip: if True, each sector is split by the parity of the spin flip,
-                which commutes with the whole group.
+                which has to commute with the whole group.
         Yields:
-            A :class:`SectorSpec` per irreducible sector.  The spin flip appears in
-            the key as the parity and in the characters doubled into the product
-            group ``G_latt x Z_2``, which is why the spec is what the decomposition
-            hands to the projection.
+            A :class:`SectorSpec` per candidate sector.  With *spin_flip* the
+            characters are those of the product group ``G_latt x Z_2``: the array
+            is doubled and the parity is in the key.
         Raises:
             ValueError: if *spin_flip* is asked for a charge sector the spin flip
-                does not preserve.
+                does not preserve, or if the spin flip does not commute with the
+                Hamiltonian and the group.
         '''
-        self._check_spin_flip_sector(sztot, spin_flip)
-        characters = self.sector_characters(one_per_star=False)
-        for (k, alpha), (dim, full) in characters.items():
+        self._check_spin_flip(sztot, spin_flip)
+        yield from self._iter_sector_specs(spin_flip, one_per_star=False)
+
+    def _iter_sector_specs(self, spin_flip: bool, one_per_star: bool) -> Iterator[SectorSpec]:
+        '''The sector records of :meth:`sector_specs`, from one computation.'''
+        rotations = list(self.point_group)
+        for k in self.tr_group.all_momenta():
+            if one_per_star and tuple(k) != tuple(min(_star(self, k))):
+                continue                      # one momentum per star
             little, cosets = self.little_group(k)
-            little_characters = np.array([little.character(alpha, op) for op in little],
-                                         dtype=complex)
-            translations = np.array([self.tr_group.character(k, t) for t in self.tr_group],
-                                    dtype=complex)
-            for parity in ((None,) if not spin_flip else (1, -1)):
-                spec = SectorSpec(key=(k, alpha, parity), dim=len(cosets) * little.irrep_dim(alpha),
-                                  characters=full, translation_characters=translations,
-                                  little_characters=little_characters)
-                yield spec
+            translations = np.array(
+                [self.tr_group.character(k, t) for t in self.tr_group], dtype=complex)
+            for alpha in little.all_irrps():
+                little_characters = np.array(
+                    [little.character_at(alpha, element) for element in range(len(little))],
+                    dtype=complex)
+                characters = self._induced_character(k, alpha, little, cosets, rotations)
+                little_dim = little.irrep_dim(alpha)
+                irrep_dim = len(cosets) * little_dim
+                for parity in ((None,) if not spin_flip else (1, -1)):
+                    full = (characters if parity is None
+                            else np.concatenate([characters, parity * characters]))
+                    yield SectorSpec(key=(tuple(k), alpha, parity),
+                                     irrep_dim=irrep_dim,
+                                     little_dim=little_dim,
+                                     characters=full,
+                                     translation_characters=translations,
+                                     little_characters=little_characters)
+
+    def _induced_character(self, k, alpha, little, cosets, rotations) -> NDArray[np.complex128]:
+        '''
+        The induced character of one ``(k, alpha)`` on the lattice group.
+
+        ``chi(t, r) = sum_{gamma in G_pt / G_k} chi_k(gamma t) chi_alpha(gamma r gamma^-1)``.
+        Everything is an integer element of the point group: the coset
+        representatives, the conjugation ``gamma r gamma^-1`` and the little
+        group's element that it has to be.  The matrices are needed only to move
+        the momentum label, ``chi_k(gamma t)``, through
+        :func:`label_action`; the momentum character itself is evaluated on the
+        integer label, so there is one definition of ``chi_k`` in the package.
+
+        Args:
+            k: the momentum label.
+            alpha: the little-group irrep label.
+            little: the little group, whose element ``i`` is the parent's element
+                ``little_elements[i]``.
+            cosets: one parent element per right coset ``G_k \\ G_pt``.
+            rotations: the point group's operations, in element order.
+        Returns:
+            The character on every element of the lattice group, indexed by
+            ``translation * |G_pt| + rotation``.
+        '''
+        group = self.point_group.group
+        operations = list(self.point_group)
+        little_elements = [int(element) for element in little.embedding]
+        position = {element: index for index, element in enumerate(little_elements)}
+        n_rotations = len(rotations)
+        Nvec = self.lattice.Nvec
+        characters = np.zeros(len(self.tr_group) * n_rotations, dtype=complex)
+        for i, t in enumerate(self.tr_group):
+            t_array = np.asarray(t)
+            for j in range(n_rotations):
+                value = 0j
+                for gamma in cosets:
+                    M = label_action(operations[gamma], self.lattice.supercell_vectors)
+                    moved = tuple(int(x) % int(n) for x, n in zip(M @ t_array, Nvec))
+                    weight = self.tr_group.character(k, moved)
+                    conjugated = group.multiply(group.multiply(gamma, j),
+                                               group.inverse(gamma))
+                    index = position.get(conjugated)
+                    if index is not None:
+                        value += weight * little.character_at(alpha, index)
+                characters[i * n_rotations + j] = value
+        return characters
 
     def sector_characters(self, one_per_star: bool = True
-                           ) -> dict[tuple, tuple[int, NDArray[np.complex128]]]:
+                          ) -> dict[tuple, tuple[int, NDArray[np.complex128]]]:
         '''
         The induced character of every sector of the lattice group.
 
@@ -499,115 +759,133 @@ class Model:
             dimension is ``|G_pt / G_k| d_α`` -- the character of the identity -- and
             the characters have one entry per element of the lattice group.
         '''
-        rotations = list(self.point_group)
-        out = {}
-        for k in self.tr_group.all_momenta():
-            if one_per_star and tuple(k) != tuple(min(_star(self, k))):
-                continue                      # one momentum per star
-            little, coset_reps = self.little_group(k)
-            little_ops = list(little)
-            for alpha in little.all_irrps():
-                characters = np.zeros(len(self.tr_group) * len(rotations), dtype=complex)
-                for i, t in enumerate(self.tr_group):
-                    t_vec = self.tr_group.translation_vector(t)
-                    for j, r in enumerate(rotations):
-                        value = 0j
-                        for gamma in coset_reps:
-                            # the rotated translation is again a translation, and its
-                            # momentum weight is what the induction multiplies in
-                            weight = np.exp(1j * (self.tr_group.momentum_vector(
-                                k, self.bz_cellvectors) @ (gamma @ t_vec)))
-                            conjugated = gamma @ r @ np.linalg.inv(gamma)
-                            if any(np.allclose(conjugated, h) for h in little_ops):
-                                value += weight * little.character(alpha, conjugated)
-                        characters[i * len(rotations) + j] = value
-                out[(tuple(k), alpha)] = (len(coset_reps) * little.irrep_dim(alpha), characters)
-        return out
+        return {spec.key[:2]: (spec.irrep_dim, spec.characters)
+                for spec in self._iter_sector_specs(False, one_per_star)}
 
-    def check_symmetry(self) -> None:
+    def _check_hermitian(self) -> None:
         '''
-        Check that the couplings are closed under the space group.
+        Check that the couplings give a Hermitian operator.
 
-        The decomposition projects the Hamiltonian onto the sectors of the group,
-        which is only meaningful when the Hamiltonian commutes with the group.
-        The couplings are the Hamiltonian, so what has to hold is that the image
-        of every coupling is again a coupling of the model -- with the same local
-        operators, which is not checked here: the site pattern is what the
-        decomposition depends on, and it is what goes wrong in practice (a bond
-        list that looks periodic but misses the bonds that close the torus).
+        The sector decomposition and the solvers assume ``H = H^dagger``; a term
+        added without its conjugate would otherwise be diagonalized as if it were
+        Hermitian and return the spectrum of a different operator.  The test is on
+        the terms: a Hermitian operator is the sum of terms whose multiset is
+        invariant under the dagger, so every term must have its conjugate with the
+        conjugate coefficient among the terms of the model.
 
         Raises:
-            ValueError: if the image of a coupling is not a coupling.
+            ValueError: if a term's Hermitian conjugate is not a term of the model.
         '''
-        known = {frozenset(coupling.sites) for coupling in self.couplings}
-        for t in self.tr_group:
-            translation = self._translation_perm(t)
-            for index in range(len(self.hilbert)):
-                action = self.hilbert[index].after_translation(translation)
-                # the stored permutation is the preimage map, so the image of a
-                # site is where that map sends its value
-                image = np.argsort(action.site.perm)
-                for coupling in self.couplings:
-                    moved = frozenset(int(image[site]) for site in coupling.sites)
-                    if moved not in known:
-                        raise ValueError(
-                            "The couplings are not invariant under the space group: the "
-                            f"coupling on sites {sorted(coupling.sites)} is mapped onto "
-                            f"{sorted(moved)}, which is not a coupling of the model. "
-                            "The sector decomposition would project a Hamiltonian that "
-                            "does not commute with the group.")
+        terms = Counter()
+        daggers = Counter()
+        for coupling in self.couplings:
+            for term in coupling.terms:
+                terms[self._term_key(self._canonical_term(coupling.sites, term))] += 1
+                daggers[self._term_key(self._canonical_term(
+                    coupling.sites, [op.conj().T for op in term]))] += 1
+        if terms != daggers:
+            raise ValueError(
+                "the Hamiltonian is not Hermitian: the terms and their Hermitian "
+                "conjugates do not match.  Every term needs its conjugate, with the "
+                "conjugate coefficient, for the decomposition to diagonalize this "
+                "model.")
+
+    def _check_spin_flip(self, sztot, spin_flip: bool) -> None:
+        '''Refuse a spin-flip parity the charge sector or the Hamiltonian breaks.'''
+        self._check_spin_flip_sector(sztot, spin_flip)
+        if spin_flip:
+            self._check_spin_flip_symmetry()
+
+    def _check_spin_flip_symmetry(self) -> None:
+        '''
+        Check that the spin flip commutes with the Hamiltonian and the group.
+
+        The spin flip is not part of the space group, so unlike the space-group
+        invariance its commutation is not automatic.  It is checked once before
+        the parity sectors are built.
+
+        Raises:
+            ValueError: if the Hamiltonian or a point-group action does not
+                commute with the spin flip.
+        '''
+        flip = self._spin_flip_action()
+        before = Counter()
+        after = Counter()
+        for coupling in self.couplings:
+            for term in coupling.terms:
+                before[self._term_key(self._canonical_term(coupling.sites, term))] += 1
+                after[self._term_key(
+                    self._transform_term(flip, coupling.sites, term))] += 1
+        if before != after:
+            raise ValueError(
+                "The spin flip does not commute with the Hamiltonian: resolving the "
+                "spin-flip parity would project onto subspaces the Hamiltonian maps "
+                "out of.  Drop spin_flip=True or remove the spin-flip-odd terms.")
+        for action in self.hilbert:
+            for species in set(self.species):
+                first = self._compose_local(flip.local.get(species), action.local.get(species))
+                second = self._compose_local(action.local.get(species), flip.local.get(species))
+                same = (first is None and second is None) or (
+                    first is not None and second is not None
+                    and np.array_equal(first[0], second[0])
+                    and np.allclose(first[1], second[1], atol=1e-10))
+                if not same:
+                    raise ValueError(
+                        "The spin flip does not commute with the point-group action "
+                        f"on species {species!r}; the parity sectors would not be "
+                        "invariant under the group.")
 
     def _check_spin_flip_sector(self, sztot, spin_flip: bool) -> None:
         '''
         Refuse the spin flip in a charge sector it does not preserve.
 
+        The local spin flip sends local state ``i`` to ``d-1-i``; it preserves the
+        charge when ``q_i + q_{d-1-i}`` is the same constant ``C`` for every
+        ``i``, in which case it maps ``sum(state) == sztot`` onto
+        ``L*C - sztot``.
+
         Args:
             sztot: the charge sector, or None for the whole space.
             spin_flip: whether the spin-flip parity is being resolved.
         Raises:
-            ValueError: if the sector is not self-conjugate under the spin flip.
+            ValueError: if the charge assignment is not symmetric under the spin
+                flip, or if the sector is not self-conjugate.
         '''
         if not spin_flip or sztot is None:
             return
-        top = self.lattice.size_of_unit_cell * (self.physical_dim - 1)
-        if 2 * sztot != top:
+        dim = self.physical_dim
+        pair_sums = {self.local_charge[i] + self.local_charge[dim - 1 - i]
+                     for i in range(dim)}
+        if len(pair_sums) != 1:
             raise ValueError(
-                f"The spin flip maps sum(state) == sztot onto {top} - sztot; it is a "
+                "The local spin flip i -> d-1-i does not preserve the charge: "
+                "local_charge[i] + local_charge[d-1-i] is not constant.  A parity "
+                "sector needs a charge assignment the spin flip maps onto itself.")
+        total = self.lattice.size_of_unit_cell * pair_sums.pop()
+        if 2 * sztot != total:
+            raise ValueError(
+                f"The spin flip maps sum(state) == sztot onto {total} - sztot; it is a "
                 "symmetry of a single sector only when sztot is self-conjugate.")
 
-    def _action_for(self, op: np.ndarray) -> MonomialAction:
+    def _action_for(self, element) -> MonomialAction:
         '''
-        Action on the computational basis of a point-group operation.
+        Action on the computational basis of one point-group element.
 
-        The trivial group is represented by a scalar, which stands for the
-        identity.
+        The first group element that acts the same way on this lattice keeps the
+        action; every later element with the same permutation and local action
+        points at it.
 
         Args:
-            op: an operation of ``self.point_group``.
+            element: an element index of ``self.point_group``, or an operation
+                matrix (which is looked up in the group).
         Returns:
             The corresponding monomial action.
         Raises:
-            ValueError: if the operation is not part of the model's group.
+            ValueError: if the element is not part of the model's group.
         '''
-        return self.hilbert[self._action_index(op)]
-
-    def _action_index(self, op) -> int:
-        '''
-        The index under which the action of one point-group element is kept.
-
-        Args:
-            op: an operation of ``self.point_group``.
-        Returns:
-            The index into ``self.actions`` and ``self.hilbert``, which is the first
-            element of the group that acts the same way on this lattice.
-        Raises:
-            ValueError: if the operation is not part of the model's group.
-        '''
-        arr = np.asarray(op, dtype=float)
-        for position, element in enumerate(self.point_group):
-            if np.allclose(np.asarray(element, dtype=float), arr):
-                return self._representative[position]
-        raise ValueError(f"Operation {arr.tolist()} not found in the point group.")
+        position = (int(element) if isinstance(element, (int, np.integer))
+                    else self.point_group.index(element))
+        return self.hilbert[self._representative[position]]
 
 class Coupling:
     '''
@@ -746,22 +1024,6 @@ class Coupling:
         sites_str = str(self.sites)
         return (f"Coupling(phys_dim={self.phys_dim}, sites={sites_str}, "
                 f"terms={n_terms})")
-
-def _is_matrix_list(operations) -> bool:
-    '''
-    Whether a point group was handed in as a list of rotation matrices.
-
-    Args:
-        operations: the ``point_group`` argument of :class:`Model`.
-    Returns:
-        True for a list or tuple whose elements are plain matrices, which is what
-        :func:`lattsymed.geometry.twod.group_of` can name; a list of affine actions is
-        left alone, since the character tables are read off rotation matrices.
-    '''
-    if not isinstance(operations, (list, tuple)) or not operations:
-        return False
-    return all(not isinstance(op, LatticeAction) for op in operations)
-
 
 def _star(model: 'Model', k: tuple) -> set:
     '''

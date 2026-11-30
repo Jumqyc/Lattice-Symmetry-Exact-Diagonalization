@@ -10,22 +10,26 @@ side builds nothing but the arrays the kernel takes: the sectors are produced by
 the kernel and handed back as sparse matrices.
 
 Every object that scales with the Hilbert space is sparse, and the sector is
-carried as one thing: `SectorSpec` holds a sector's key, its dimension and the
+carried as one thing: `SectorSpec` holds a sector's key, the induced irrep
+dimension `irrep_dim`, the little-group irrep dimension `little_dim`, and the
 induced character of the whole lattice group, together with the momentum and
-little-group characters that character is built from.  The projection reads only
-that.  Nothing of the size of the basis is written down except the state list and
-the orbit labels; the block of a sector is either built once (`cache=True`) or
-never built (`cache=False`).  Dense matrices appear only in the tests, where they
-are the oracle the sparse results are compared against.
+little-group characters that character is built from.  When the spin flip is
+resolved the character is the character of `G_latt x Z_2`: the array is doubled,
+the first block is parity +1 and the second parity -1.  The projection applies
+the two factors separately; the full character is the one object that says which
+sector this is.  Nothing of the size of the basis is written down except the
+state list and the orbit labels; the block of a sector is either built once
+(`cache=True`) or never built (`cache=False`).  Dense matrices appear only in the
+tests, where they are the oracle the sparse results are compared against.
 
 ## Layout
 
 | path | contents |
 | --- | --- |
 | `lattsymed/__init__.py` | the public surface: `Model`, `Coupling`, `Sector`, `SectorSpec` |
-| `lattsymed/base.py` | the abstract `PointGroup`, `LatticeAction`, `HilbertAction` |
-| `lattsymed/representation.py` | finite point groups, character tables, cosets |
-| `lattsymed/lattice_action.py` | `Lattice`, the translation group, affine (space-group) actions |
+| `lattsymed/group.py` | finite groups as integer-indexed multiplication tables, with numeric character tables |
+| `lattsymed/representation.py` | a point group: a finite group realized by 2x2 operations, its irreps named |
+| `lattsymed/lattice_action.py` | `Lattice`, the translation group, affine (space-group) geometry |
 | `lattsymed/hilbert_action.py` | how an action acts on the computational basis |
 | `lattsymed/geometry/twod.py` | `C_n` and `D_n` in two dimensions |
 | `lattsymed/model.py` | `Model`, `Coupling`, `SectorSpec`, sectors and their spectra |
@@ -35,9 +39,21 @@ are the oracle the sparse results are compared against.
 | `doc/` | the write-up |
 | `demo.ipynb` | a tour of the lattice layer |
 
+`Model` works in two dimensions only: the point groups are the finite subgroups
+of O(2) built by `geometry.twod`.  The geometry layer can describe an affine
+(space-group) operation -- a glide or a screw -- but the symmetry-resolved
+decomposition assumes symmorphic operations, so `Model` rejects a non-symmorphic
+action at construction.
+
+The kernel numbers states with an `int` and packs an orbit's translation into one
+byte of the same word: a basis past `2^31` states, a lattice with more than 256
+translations, or a momentum with more than `2^23` orbits is refused rather than
+mislabelled.
+
 ## What it computes
 
 ```python
+model.add_coupling(Coupling(2, (0, 1), (X, X), (Y, Y), (Z, Z)))
 model.spectra(sztot=8, count=4)                 # build each sector's block, then solve it
 model.spectra(sztot=8, count=4, cache=False)    # never build it: apply the product per step
 model.build_sectors(sztot=8)                    # keep the adapted vectors and the blocks
@@ -45,12 +61,29 @@ for spec in model.sector_specs(sztot=8):        # one sector with the whole grou
     ...
 ```
 
+A `Coupling` is a **seed**.  `add_coupling` adds the seed and its orbit under the
+declared lattice group -- every translation and every distinct point-group image,
+with the local operators conjugated by the action's monomial local part -- and
+copies the coefficient unchanged to every image.  The contract is one seed per
+orbit.  A model that should not be invariant under the declared group is
+expressed with a smaller group, not with a literal non-invariant term: the
+constructor checks that the point-group action is a representation (closure, site
+permutation, monomial local action including `orbital_mixing`), and there is no
+post-hoc check of the couplings to repair.  The couplings have to give a
+Hermitian operator: `spectra` and `build_sectors` refuse a term whose conjugate
+is missing, which would otherwise be diagonalised as if it were Hermitian.
+
 A sector is a pair (momentum, little-group irrep); `SectorSpec` carries its induced
 character on every element of the lattice group together with the two factors the
 projection applies -- the momentum character on the translations and the little
-group's on its own elements.  At 4x4 half filling the two modes above take 0.92 s and
-12.35 s on this machine (sixteen threads), and the block mode is what a lattice that
-fits should use.
+group's on its own elements.  `Sector.dim` is the dimension of the block; the two
+irrep dimensions on the spec are named separately.  `spin_flip=True` splits each
+sector by the parity of the spin flip.  The flip has to commute with every term
+and with the group, and it has to preserve the charge sector -- the test is
+derived from `local_charge`, not from `physical_dim`; `build_sectors` and
+`spectra` raise when it does not.  Resolving the parity doubles the character
+into `G_latt x Z_2`, as above.  A `local_charge` may be any integers, including
+all positive or all negative; the sector is selected by their total.
 
 ## Setup
 
@@ -60,38 +93,43 @@ uv pip install -r requirements.txt
 .venv/bin/python cpp/build.py
 ```
 
-`Model.build_sectors` runs on the kernel through `lattsymed/_kernel.py`.  Sectors are
-independent, so the work inside one of them is spread over threads -- the count is the
-`threads=` argument of `spectra`, where 0 means one per core, and the kernel itself
-decides whether a phase has enough work to be worth spreading.  The kernel releases the
-interpreter lock while it walks the Hilbert space, so these are real threads and not a
-formality.  The tests take
-their oracle from `test/reference.py`, which writes the computational basis out
-with `itertools` and assembles the Hamiltonian densely straight from the
+`Model.build_sectors` runs on the kernel through `lattsymed/_kernel.py`.  Sectors
+are independent, so the work inside one of them is spread over threads -- the
+count is internal, not a public argument.  The kernel releases the interpreter
+lock on its heavy entry points (the orbit map, the projections, the blocks and
+the eigenvalue solves), so these are real threads and not a formality.  The tests
+take their oracle from `test/reference.py`, which writes the computational basis
+out with `itertools` and assembles the Hamiltonian densely straight from the
 couplings: dense matrices live there and nowhere else.
 
 `cpp/build.py` compiles `cpp/*.cpp` into `lattsymed/_ext<ext>`, which the package
 imports as `lattsymed._ext`;
 that file is a build artefact and is not committed.  It needs a C++17 compiler
-and nothing else: the kernel's linear algebra is sparse, and the one dense solve
-it does not do.  Add `--native` to build with `-march=native`.
+and nothing else: the kernel's linear algebra is sparse, and the only dense
+diagonalization it does is its own cyclic Jacobi on the small projected matrix of
+the Lanczos recurrence.  Add `--native` to build with `-march=native`.
+
+The build script passes GCC/Clang flags and is checked on Linux; it is not set up
+for MSVC or for the macOS link line, and there is no `pyproject.toml` -- the
+package is imported from the checkout.
 
 ## Tests
 
 Each file is a standalone script, not a pytest module: the checks take a model as
-an argument, so pytest would collect them as broken tests.  Run them from the
-repository root:
+an argument, so pytest would collect them as broken tests.  The seven scripts
+together run 93 checks.  Run them from the repository root:
 
 ```sh
+.venv/bin/python test/test_group.py          # the group core against independent formulas
 .venv/bin/python test/test_heisenberg.py     # momentum sectors against direct ED
-.venv/bin/python test/test_pointgroup.py     # little groups, sectors, labels, orbitals
+.venv/bin/python test/test_pointgroup.py     # little groups, sectors, labels, construction, orbitals
 .venv/bin/python test/test_induced_char.py   # induced characters, one momentum per star
 .venv/bin/python test/test_chilbert.py       # kernel basis, actions, momentum basis
-.venv/bin/python test/test_csector.py        # sector blocks, their spectra, Lanczos
+.venv/bin/python test/test_csector.py        # sector blocks, their spectra, Lanczos, a complex-hopping ring
 .venv/bin/python test/test_spin_one.py       # AKLT: spin one, a bulk singlet, edge states
 ```
 
 `test_chilbert.py` and `test_csector.py` skip themselves when the kernel is not
 built.  `bench/state.py --check` compares a fingerprint of four models (per sector
-the shape, non-zeros, trace and norm of the block, and the lowest levels) in about
-twelve seconds, which is what to run while changing the kernels.
+the shape, non-zeros, trace and norm of the block, and the lowest levels) and
+prints `0 differences`; it is what to run while changing the kernels.

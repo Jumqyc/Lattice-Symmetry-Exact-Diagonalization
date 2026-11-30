@@ -57,7 +57,9 @@ def hamiltonian(model, sztot: Optional[int] = None) -> np.ndarray:
             for image, coefficient in coupling.coupling_pair(state).items():
                 column = index.get(image)
                 if column is not None:
-                    matrix[row, column] += coefficient
+                    # the coupling applies the Hamiltonian to the ket |state>, so
+                    # the coefficient is <image|H|state>: row is the image
+                    matrix[column, row] += coefficient
     return matrix
 
 

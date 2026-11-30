@@ -27,10 +27,8 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from .base import HilbertAction
 
-
-class Permutation(HilbertAction):
+class Permutation:
     '''
     A site permutation of the unit cell.
 
@@ -40,9 +38,10 @@ class Permutation(HilbertAction):
         ``perm(state)[i] == state[perm[i]] == state[g^{-1}(i)]``,
 
     which is exactly ``g|σ_1 … σ_L> = |σ_{g^{-1}(1)} … σ_{g^{-1}(L)}>``.
-    With the preimage convention the product ``a * b`` is the group element
-    ``a b`` (apply ``b`` first), so ``Permutation`` is a genuine, not an
-    anti-, representation of the symmetry group on the computational basis.
+    With the preimage convention the product ``a * b`` is the operator product
+    ``U_a U_b = U_{ab}`` (``b`` acts first), so ``Permutation`` is a genuine,
+    not an anti-, representation of the symmetry group on the computational
+    basis.
     '''
     def __init__(self, 
                  perm: np.ndarray):
@@ -51,27 +50,40 @@ class Permutation(HilbertAction):
         if not np.array_equal(np.sort(perm), np.arange(self.size)):
             raise ValueError("Invalid permutation array. It must contain all integers from 0 to size-1 exactly once.")
 
-    def __call__(self, x:np.ndarray|int) -> np.ndarray|int:
-        '''Action on a basis state (``x[self.perm]``) or on a site index.'''
-        if isinstance(x, int):
-            return self.perm[x]
-        elif isinstance(x, np.ndarray):
-            return x[self.perm]
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        '''Action on a basis state: ``x[self.perm]``.'''
+        return x[self.perm]
 
     def on_state(self, state: tuple[int, ...]) -> tuple[tuple[int, ...], complex]:
         '''``U(g)|state> = |state'>`` with phase one.'''
         return tuple(self(np.array(state))), 1.0 + 0.0j
 
     def __mul__(self, other: 'Permutation') -> 'Permutation':
+        '''
+        Operator product ``U_a U_b = U_{ab}``: *other* acts first.
+
+        In the preimage convention that is ``(a * b).perm[i] = b.perm[a.perm[i]]``.
+
+        Args:
+            other: the permutation that acts first.
+        Returns:
+            The permutation of the composed operator.
+        Raises:
+            TypeError: if *other* is not a ``Permutation``.
+            ValueError: if the two permutations act on a different number of sites.
+        '''
         if not isinstance(other, Permutation):
             raise TypeError("Can only multiply with another Permutation.")
         if self.size != other.size:
             raise ValueError("Permutations must be of the same size to multiply.")
-        return Permutation(self.perm[other.perm])
-    def inv(self)->Permutation:
-        inv_perm = np.argsort(self.perm)
-        return Permutation(inv_perm)
+        return Permutation(other.perm[self.perm])
+
+    def inv(self) -> 'Permutation':
+        '''The inverse permutation.'''
+        return Permutation(np.argsort(self.perm))
+
     def __pow__(self, power: int) -> 'Permutation':
+        '''The *power*-fold operator product of the permutation with itself.'''
         if power == 0:
             return Permutation(np.arange(self.size))
         elif power > 0:
@@ -81,8 +93,6 @@ class Permutation(HilbertAction):
             return result
         else:
             return self.inv() ** (-power)
-    def __hash__(self):
-        return hash(tuple(self.perm))
 
 
 def from_lattice_action(action, lattice) -> Permutation:
@@ -96,7 +106,8 @@ def from_lattice_action(action, lattice) -> Permutation:
     superposition; that phase is carried by the momentum basis, not here.
 
     Args:
-        action: a ``LatticeAction``, i.e. something with ``site_map(lattice)``.
+        action: a geometric action (``lattice_action.AffineAction``), i.e.
+            something with ``site_map(lattice)``.
         lattice: the lattice the operation acts on.
     Returns:
         The site permutation of the operation.
@@ -153,8 +164,11 @@ def circle_doublet(m: int = 1):
     '''
     Local action of a pair of circular harmonics ``(x ± iy)^m``.
 
-    A rotation by θ multiplies them by ``exp(±imθ)`` and a reflection maps one
-    onto the other, so both are monomial: the pair never mixes.
+    A rotation by θ multiplies them by ``exp(∓imθ)`` and a reflection maps one
+    onto the other, so both are monomial: the pair never mixes.  The signs of
+    the rotation branch are the ones paired with the reflection matrix below:
+    with the opposite signs the two branches compose to a projective, not a
+    linear, representation of the point group.
 
     Args:
         m: the weight of the doublet; 1 for a p pair, 2 for a d pair.
@@ -165,14 +179,14 @@ def circle_doublet(m: int = 1):
         rot = np.asarray(rotation, dtype=float)
         if np.linalg.det(rot) > 0:
             theta = np.arctan2(rot[1, 0], rot[0, 0])
-            return np.diag([np.exp(1j * m * theta), np.exp(-1j * m * theta)])
+            return np.diag([np.exp(-1j * m * theta), np.exp(1j * m * theta)])
         phi = np.arctan2(rot[1, 0], rot[0, 0]) / 2.0
         return np.array([[0.0, np.exp(-2j * m * phi)],
                          [np.exp(2j * m * phi), 0.0]], dtype=complex)
     return local_action
 
 
-class MonomialAction(HilbertAction):
+class MonomialAction:
     '''
     One symmetry operation on the computational basis: a site permutation plus a
     monomial local action.
@@ -212,10 +226,12 @@ class MonomialAction(HilbertAction):
 
     def after_translation(self, translation: Permutation) -> 'MonomialAction':
         '''
-        Compose a translation in front of this action.
+        Compose a translation in front of this action: the result is ``U_t U_site``.
 
-        Translations have a trivial local action, so only the site permutation
-        changes.
+        In the operator order of :meth:`Permutation.__mul__` that is
+        ``translation * self.site``, i.e. the point-group action acts first and
+        the translation after it.  Translations have a trivial local action, so
+        only the site permutation changes.
 
         Args:
             translation: the site permutation of the translation.

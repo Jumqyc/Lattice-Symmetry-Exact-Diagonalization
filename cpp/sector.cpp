@@ -1,6 +1,7 @@
 #include "sector.h"
 
 #include "hamiltonian.h"
+#include "lanczos.h"
 #include "parallel.h"
 
 #include <map>
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <vector>
@@ -238,6 +240,12 @@ SectorMap sector_map(const Basis& basis, const std::vector<MonomialAction>& tran
     }
     for (int state = 0; state < n; ++state) {
         if (out.orbit_of(state) >= 0) continue;      // its orbit is already labelled
+        // the orbit label sits above the translation byte, so it has to fit in the
+        // bits an int has left; past that the packing would silently wrap
+        if (out.orbits > (std::numeric_limits<int>::max() >> 8))
+            throw std::length_error(
+                "this momentum has more orbits than the sector map can label: the orbit "
+                "label is packed above the translation byte of an int");
         const int label = out.orbits;
         std::uint64_t smallest = std::numeric_limits<std::uint64_t>::max();
         std::vector<int> members;
@@ -277,7 +285,7 @@ SectorMap sector_map(const Basis& basis, const std::vector<MonomialAction>& tran
         // has to be trivial on them, or the column is empty
         for (int g = 0; g < groups; ++g) {
             const std::uint64_t image = apply(basis, translations[g], smallest).first;
-            if (static_cast<int>(image) == representative || basis.index(image) == representative)
+            if (basis.index(image) == representative)
                 out.stabiliser.push_back(static_cast<short>(g));
         }
         out.stabiliser_start.push_back(static_cast<int>(out.stabiliser.size()));
@@ -301,7 +309,9 @@ std::vector<Complex> sector_apply(const Basis& basis, const std::vector<Coupling
 
     // The row of one orbit: the row is a double sum over the orbit's own states and
     // the images of each of them.  Nothing of the size of the basis is allocated and
-    // no matrix is formed.
+    // no matrix is formed.  A term is applied to a ket, so what comes back is the
+    // column H[s', s]; the row element is its conjugate, which is H[s, s'] for the
+    // Hermitian Hamiltonians this decomposition is for.
     const ColumnWeights weights(sector, characters);
     std::vector<Complex> out(static_cast<std::size_t>(orbits), Complex{0.0, 0.0});
     parallel_ranges(orbits, [&](int begin, int end) {
@@ -323,7 +333,8 @@ std::vector<Complex> sector_apply(const Basis& basis, const std::vector<Coupling
                         if (other < 0) continue;      // that column is empty for this momentum
                         // H[s, s'] times the column weight and the entry of the vector
                         // on that orbit (the phase of the row is applied once, below)
-                        inner += entry.second * weights.of(entry.first) * vector[other];
+                        inner += std::conj(entry.second) * weights.of(entry.first)
+                                 * vector[other];
                     }
                 }
                 total += std::conj(weights.of(state)) * inner;
@@ -521,6 +532,27 @@ SparseMatrix sector_block(const Basis& basis, const std::vector<CouplingTerm>& c
         out.indptr[index + 1] = static_cast<int>(out.indices.size());
     }
     return transpose(out);
+}
+
+std::vector<double> lowest_eigenvalues_sector(const Basis& basis,
+                                              const std::vector<CouplingTerm>& couplings,
+                                              const SectorMap& sector,
+                                              const std::vector<Complex>& characters,
+                                              const SectorVectors& vectors, bool cache,
+                                              int count, int iterations, double tolerance,
+                                              int threads)
+{
+    const int dimension = vectors.vectors();
+    if (cache) {
+        const SparseMatrix block = sector_block(basis, couplings, sector, characters,
+                                                vectors, threads);
+        return lowest_eigenvalues(block, count, iterations, tolerance, threads);
+    }
+    const MatrixVector product = [&](const std::vector<Complex>& vector) {
+        return sector_apply_block(basis, couplings, sector, characters, vectors, vector,
+                                  threads);
+    };
+    return lowest_eigenvalues(product, dimension, count, iterations, tolerance, threads);
 }
 
 SparseMatrix sector_basis(const Basis& basis, const SectorMap& sector,

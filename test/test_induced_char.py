@@ -59,30 +59,66 @@ def test_sector_specs(model: Model, label: str, tol: float = 1e-10,
     cover every momentum exactly once per little-group irrep.
     '''
     specs = list(model.sector_specs())
-    order = len(model.tr_group) * len(list(model.point_group))
+    rotations = list(model.point_group)
+    order = len(model.tr_group) * len(rotations)
+    identity = model.point_group.identity()
+    identity_index = next(index for index, op in enumerate(rotations)
+                          if np.allclose(op, identity))
     failures = []
+    # the two definitions of chi_k: integer labels and real-space vectors
+    for k in model.tr_group.all_momenta():
+        for t in model.tr_group:
+            integer = model.tr_group.character(k, t)
+            real_space = np.exp(1j * (model.tr_group.momentum_vector(
+                k, model.bz_cellvectors) @ model.tr_group.translation_vector(t)))
+            if abs(integer - real_space) > tol:
+                failures.append(f'chi_k({k}, {t}) differs: {integer:.6f} vs {real_space:.6f}')
     for spec in specs:
-        if abs(spec.characters[0] - spec.dim) > tol:
-            failures.append(f'{spec.key}: chi(e) = {spec.characters[0]:.3f} but dim = {spec.dim}')
+        identity_value = spec.characters[identity_index]
+        if abs(identity_value - spec.irrep_dim) > tol:
+            failures.append(f'{spec.key}: chi(e) = {identity_value:.3f} but '
+                            f'irrep_dim = {spec.irrep_dim}')
         # chi_{k,alpha}(t, r) = sum_gamma chi_k(gamma t) chi~_alpha(gamma r gamma^-1)
         k, alpha, _ = spec.key
         little, cosets = model.little_group(k)
         little_ops = list(little)
+        # the model hands the coset representatives back as parent element
+        # indices; the rebuild below works in matrices, so map them once
+        point_operations = list(model.point_group)
+        little_dim = little.irrep_dim(alpha)
+        if spec.little_dim != little_dim:
+            failures.append(f'{spec.key}: little_dim = {spec.little_dim} but '
+                            f'the little group says {little_dim}')
+        if spec.irrep_dim != len(cosets) * little_dim:
+            failures.append(f'{spec.key}: irrep_dim = {spec.irrep_dim} but '
+                            f'|cosets|*d_alpha = {len(cosets) * little_dim}')
         rebuild = np.zeros(order, dtype=complex)
         for i, t in enumerate(model.tr_group):
-            t_vec = model.tr_group.translation_vector(t)
-            for j, r in enumerate(list(model.point_group)):
+            t_array = np.asarray(t)
+            for j, r in enumerate(rotations):
                 value = 0j
-                for gamma in cosets:
-                    weight = np.exp(1j * (model.tr_group.momentum_vector(
-                        k, model.bz_cellvectors) @ (gamma @ t_vec)))
+                for element in cosets:
+                    gamma = point_operations[element]
+                    M = label_action(gamma, model.supercell_vectors)
+                    moved = tuple(int(x) % int(n) for x, n in zip(M @ t_array, model.Nvec))
+                    weight = model.tr_group.character(k, moved)
                     conjugated = gamma @ r @ np.linalg.inv(gamma)
                     if any(np.allclose(conjugated, op) for op in little_ops):
                         value += weight * little.character(alpha, conjugated)
-                rebuild[i * len(list(model.point_group)) + j] = value
+                rebuild[i * len(rotations) + j] = value
         worst = float(np.max(np.abs(rebuild - spec.characters)))
         if worst > tol:
             failures.append(f'{spec.key}: the factors do not rebuild the character ({worst:.1e})')
+    # with the spin flip resolved the character lives on G_latt x Z_2: the array is
+    # doubled and the second block is the parity times the first
+    for spec in model.sector_specs(spin_flip=True):
+        if len(spec.characters) != 2 * order:
+            failures.append(f'{spec.key}: {len(spec.characters)} characters for '
+                            f'|G_latt x Z_2| = {2 * order}')
+            continue
+        parity = spec.key[2]
+        if not np.allclose(spec.characters[order:], parity * spec.characters[:order]):
+            failures.append(f'{spec.key}: the Z_2 block is not parity times the first')
     momenta = len(model.tr_group.all_momenta())
     covered = len({spec.key[0] for spec in specs})
     if covered != momenta:
@@ -124,8 +160,12 @@ def test_orthogonality(model: Model, label: str, tol: float = 1e-10,
             if abs(inner - expected) > tol:
                 failures.append(f'<{ki}|{kj}> = {inner:.6f} (expected {expected})')
     # dimensions: χ(e) = |G_pt / G_k| d_α, and Σ d² = |G_latt|
+    identity = model.point_group.identity()
+    rotations = list(model.point_group)
+    identity_index = next(index for index, op in enumerate(rotations)
+                          if np.allclose(op, identity))
     for key in keys:
-        identity_value = chars[key][0]
+        identity_value = chars[key][identity_index]
         if abs(identity_value - dims[key]) > tol:
             failures.append(f'χ_{key}(e) = {identity_value:.6f} but dim = {dims[key]}')
     if abs(sum(d ** 2 for d in dims.values()) - order) > tol:

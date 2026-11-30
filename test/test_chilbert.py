@@ -17,6 +17,7 @@ Requires the kernel: build it with ``python cpp/build.py``.
 
 import os
 import sys
+from itertools import product
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
@@ -55,17 +56,21 @@ def heisenberg(N, point_group, a1=A1, a2=A2, orbital_mixing=None, local_charge=N
     directions = [(0, 1), (1, 0)]
     if np.allclose(np.linalg.norm(np.asarray(a1) - np.asarray(a2)), np.linalg.norm(a1)):
         directions.append((1, -1))
-    for i in range(N):
-        for j in range(N):
-            site = i * N + j
-            # each unordered bond is visited once per direction: the wrap bond is
-            # the instance j = N - 1
-            for di, dj in directions:
-                partner = ((i + di) % N) * N + (j + dj) % N
-                model.add_coupling(Coupling(dim, (site, partner),
-                                            (local_ops[0], local_ops[0]),
-                                            (local_ops[1], local_ops[1]),
-                                            (local_ops[2], local_ops[2])))
+    seed = (0, 1)
+    model.add_coupling(Coupling(dim, seed,
+                                (local_ops[0], local_ops[0]),
+                                (local_ops[1], local_ops[1]),
+                                (local_ops[2], local_ops[2])))
+    # one seed per orbit: the first bond generates every image under the group;
+    # a direction the group does not mix needs a seed of its own
+    for di, dj in directions[1:]:
+        partner = (di % N) * N + (dj % N)
+        if not any(tuple(sorted(c.sites)) == tuple(sorted((0, partner)))
+                   for c in model.couplings):
+            model.add_coupling(Coupling(dim, (0, partner),
+                                        (local_ops[0], local_ops[0]),
+                                        (local_ops[1], local_ops[1]),
+                                        (local_ops[2], local_ops[2])))
     return model
 
 
@@ -207,6 +212,83 @@ def test_momentum(model: Model, sztot, label: str, tol: float = 1e-10,
     return ok
 
 
+def test_charge_signs(verbose: bool = True) -> bool:
+    """
+    The charge table handles all-positive and all-negative local charges.
+
+    The counting table is indexed by the remaining charge of a suffix, and its
+    base is the empty suffix at charge zero; the interval has to contain that
+    zero whatever the sign of the local charges.  Both signs are checked
+    against the reference basis written out by ``itertools``.
+    """
+    failures = []
+    for charge, sztot in [((1, 2), 3), ((-2, -1), -3)]:
+        states = [state for state in product(range(2), repeat=2)
+                  if sum(charge[digit] for digit in state) == sztot]
+        basis = _edkern.Basis(2, 2, list(charge), sztot)
+        same = (basis.size() == len(states)
+                and all(tuple(basis.unpack(basis.state(row))) == states[row]
+                        for row in range(basis.size()))
+                and all(basis.index(basis.state(row)) == row
+                        for row in range(basis.size())))
+        if not same:
+            failures.append(f'charge {charge}, sztot {sztot}: '
+                            f'{basis.size()} states against {len(states)}')
+    ok = not failures
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  charge signs: all-positive and "
+              f"all-negative local charges enumerate and index"
+              + ('' if ok else ': ' + '; '.join(failures)))
+    return ok
+
+
+def test_counting_index(verbose: bool = True) -> bool:
+    """
+    The table-free counting index agrees with the bit-vector index.
+
+    ``with_table=False`` forces the counting path; every basis state and a
+    sample of states outside the basis are compared with the default path.
+    """
+    charge = [0, 1]
+    table = _edkern.Basis(4, 2, charge, 2)
+    counting = _edkern.Basis(4, 2, charge, 2, False)
+    failures = []
+    if table.size() != counting.size():
+        failures.append(f'{table.size()} states against {counting.size()}')
+    else:
+        for row in range(table.size()):
+            word = table.state(row)
+            if counting.state(row) != word or counting.index(word) != row:
+                failures.append(f'state {row} differs')
+                break
+    ok = not failures
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  counting index agrees with the bit vector "
+              f"({table.size()} states)" + ('' if ok else ': ' + '; '.join(failures)))
+    return ok
+
+
+def test_basis_limit(verbose: bool = True) -> bool:
+    """
+    A basis too large for an int index is refused before it is built.
+
+    A state's index is an int, so a basis past that cannot be numbered; the
+    counting table knows the exact size before the walk, so the refusal costs
+    nothing -- no allocation is attempted.
+    """
+    refused = 0
+    for args in ((40, 2, [0, 1], None), (35, 2, [0, 1], 17)):
+        try:
+            _edkern.Basis(*args)
+        except ValueError:
+            refused += 1
+    ok = refused == 2
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  a basis past the int index is refused before "
+              f"it is built ({refused}/2)")
+    return ok
+
+
 def main():
     if _edkern is None:
         print('  skipped: the C++ kernel is not built (python cpp/build.py)')
@@ -220,7 +302,10 @@ def main():
         ('2x2 two-orbital, D4', lambda: heisenberg(2, twod.D4(), orbital_mixing=orbital,
                                                    local_charge=(0, 1, 0, 1)), None),
     ]
-    results = {'basis': True, 'action': True, 'momentum': True}
+    results = {'basis': True, 'action': True, 'momentum': True,
+               'charge signs': test_charge_signs(),
+               'counting index': test_counting_index(),
+               'basis limit': test_basis_limit()}
     for name, build, sztot in cases:
         model = build()
         print(f'── {name} ──')

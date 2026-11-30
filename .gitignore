@@ -14,3 +14,4 @@ __pycache__/
 texput.log
 # compiled kernel, built with python cpp/build.py
 lattsymed/_ext*.so
+lattsymed/_ext*.pyd

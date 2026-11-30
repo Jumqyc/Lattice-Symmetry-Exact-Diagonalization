@@ -38,13 +38,9 @@ def build_heisenberg_model() -> Model:
     '''The 3x3 square-lattice Heisenberg model with D4 symmetry.'''
     model = Model(2, [(np.array([1., 0.]), 3), (np.array([0., 1.]), 3)],
                   {('A', 0): np.array([0., 0.])}, point_group=twod.D4())
-    for i in range(3):
-        for j in range(3):
-            site = i * 3 + j
-            right = i * 3 + (j + 1) % 3
-            down = ((i + 1) % 3) * 3 + j
-            model.add_coupling(Coupling(2, (site, right), (X, X), (Y, Y), (Z, Z)))
-            model.add_coupling(Coupling(2, (site, down), (X, X), (Y, Y), (Z, Z)))
+    # one seed: add_coupling generates the orbit of the bond under D4 and the
+    # translations, which is every nearest-neighbour bond of the torus
+    model.add_coupling(Coupling(2, (0, 1), (X, X), (Y, Y), (Z, Z)))
     return model
 
 

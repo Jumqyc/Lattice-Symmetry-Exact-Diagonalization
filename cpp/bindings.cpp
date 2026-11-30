@@ -78,30 +78,21 @@ PYBIND11_MODULE(_ext, m)
                       "number of translation orbits in the sector")
         .def("__len__", [](const ed::SectorMap& map) { return map.orbits; });
 
-    m.def("sector_map", &ed::sector_map, py::arg("basis"), py::arg("translations"),
+    m.def("sector_map", &ed::sector_map, py::call_guard<py::gil_scoped_release>(),
+          py::arg("basis"), py::arg("translations"),
           "Translated orbit labels of one momentum sector");
     m.def("sector_subset", &ed::sector_subset, py::arg("sector"), py::arg("characters"),
           "The same labels restricted to one momentum");
     m.def("action_on_orbits", &ed::action_on_orbits, py::arg("basis"),
           py::arg("sector"), py::arg("action"), py::arg("characters"),
           "One little-group element acting on the orbit labels");
-    m.def("sector_apply_block", &ed::sector_apply_block,
+    m.def("lowest_eigenvalues_sector", &ed::lowest_eigenvalues_sector,
           py::call_guard<py::gil_scoped_release>(), py::arg("basis"),
           py::arg("couplings"), py::arg("sector"), py::arg("characters"),
-          py::arg("vectors"), py::arg("vector"), py::arg("threads") = 0,
-          "The Hamiltonian of one sector, applied matrix-free");
-    m.def("sector_apply", &ed::sector_apply,
-          py::call_guard<py::gil_scoped_release>(), py::arg("basis"),
-          py::arg("couplings"), py::arg("sector"), py::arg("characters"),
-          py::arg("vector"), py::arg("threads") = 0,
-          "The sector Hamiltonian applied to a sector vector, matrix-free");
-    m.def("lowest_eigenvalues_free",
-          py::overload_cast<const ed::MatrixVector&, int, int, int, double, int>(
-              &ed::lowest_eigenvalues),
-          py::call_guard<py::gil_scoped_release>(), py::arg("multiply"),
-          py::arg("dimension"), py::arg("count"), py::arg("iterations") = 200,
-          py::arg("tolerance") = 1e-10, py::arg("threads") = 0,
-          "Lowest eigenvalues of an operator given as a product");
+          py::arg("vectors"), py::arg("cache"), py::arg("count"),
+          py::arg("iterations") = 200, py::arg("tolerance") = 1e-10,
+          py::arg("threads") = 0,
+          "Lowest eigenvalues of one sector, from its block or its matrix-free product");
 
     m.def("sector_basis", &ed::sector_basis,
           py::call_guard<py::gil_scoped_release>(), py::arg("basis"),
@@ -115,7 +106,7 @@ PYBIND11_MODULE(_ext, m)
           "The block of one sector, built without the sector Hamiltonian");
     m.def("lowest_eigenvalues",
           py::overload_cast<const ed::SparseMatrix&, int, int, double, int>(&ed::lowest_eigenvalues),
-          py::arg("matrix"), py::arg("count"),
+          py::call_guard<py::gil_scoped_release>(), py::arg("matrix"), py::arg("count"),
           py::arg("iterations") = 200, py::arg("tolerance") = 1e-10,
           py::arg("threads") = 0);
 }

@@ -21,6 +21,24 @@ namespace {
  */
 constexpr std::uint64_t kBitsetLimit = 1ull << 29;
 
+/**
+ * @detail MSVC has no ``__builtin_popcountll``; the fallback is the usual SWAR
+ *         count, a handful of integer operations, and is only reached on a
+ *         compiler without the builtin.
+ * @short Number of set bits of a 64-bit word.
+ */
+int popcount64(std::uint64_t value)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_popcountll(value);
+#else
+    value -= (value >> 1) & 0x5555555555555555ull;
+    value = (value & 0x3333333333333333ull) + ((value >> 2) & 0x3333333333333333ull);
+    value = (value + (value >> 4)) & 0x0f0f0f0f0f0f0f0full;
+    return static_cast<int>((value * 0x0101010101010101ull) >> 56);
+#endif
+}
+
 }  // namespace
 
 Basis::Basis(int sites, int local_dim, std::vector<int> charge,
@@ -43,12 +61,20 @@ Basis::Basis(int sites, int local_dim, std::vector<int> charge,
     // walk below prunes with -- exactly, for any signs of the charges
     if (constrained_) {
         prepare_counts();
-        const int reach = sztot_ - low_ < 0 || sztot_ - low_ >= width_
-                              ? 0
-                              : static_cast<int>(
-                                    count_[static_cast<std::size_t>(0) * width_ + (sztot_ - low_)]);
-        if (reach == 0)
+        const long long total = sztot_ - low_ < 0 || sztot_ - low_ >= width_
+                                    ? 0
+                                    : count_[static_cast<std::size_t>(0) * width_ + (sztot_ - low_)];
+        if (total == 0)
             throw std::invalid_argument("the requested charge cannot be reached");
+        // a state's index is an int, so a basis larger than that cannot be numbered
+        if (total > std::numeric_limits<int>::max())
+            throw std::length_error("the basis has more states than an int can index");
+    } else {
+        const auto limit = static_cast<std::uint64_t>(std::numeric_limits<int>::max());
+        std::uint64_t total = 1;
+        for (int i = 0; i < sites_ && total <= limit; ++i) total *= local_dim_;
+        if (total > limit)
+            throw std::length_error("the basis has more states than an int can index");
     }
 
     // depth-first enumeration with pruning on the remaining charge; site 0 is
@@ -91,8 +117,14 @@ void Basis::prepare_counts()
         lowest = std::min(lowest, value);
         highest = std::max(highest, value);
     }
-    low_ = lowest * sites_;
-    high_ = highest * sites_;
+    // The remaining charge a suffix may carry is what the table is indexed by, and
+    // the base of the recurrence is the empty suffix with charge zero: the interval
+    // has to contain that zero, whatever the sign of the local charges, or the base
+    // cell is written outside the table and every total reads as unreachable.  The
+    // extremes are a lattice filled with the lowest and with the highest local
+    // charge; zero widens them by at most one charge at each end.
+    low_ = std::min(0, lowest * sites_);
+    high_ = std::max(0, highest * sites_);
     width_ = high_ - low_ + 1;
     count_.assign(static_cast<std::size_t>(sites_ + 1) * width_, 0);
     count_[static_cast<std::size_t>(sites_) * width_ + (0 - low_)] = 1;
@@ -130,7 +162,7 @@ void Basis::prepare_bitset()
         const std::size_t begin = block * words_per_block;
         const std::size_t end = std::min(begin + words_per_block, bitset_.size());
         for (std::size_t word = begin; word < end; ++word)
-            total += __builtin_popcountll(bitset_[word]);
+            total += popcount64(bitset_[word]);
     }
 }
 
@@ -213,8 +245,8 @@ int Basis::index(std::uint64_t word) const
         int result = rank_[block];
         const std::uint64_t begin = static_cast<std::uint64_t>(block) << rank_shift_;
         for (std::uint64_t at = begin; at + 64 <= word; at += 64)
-            result += __builtin_popcountll(bitset_[at >> 6]);
-        result += __builtin_popcountll(bitset_[word >> 6] & ((1ull << (word & 63)) - 1ull));
+            result += popcount64(bitset_[at >> 6]);
+        result += popcount64(bitset_[word >> 6] & ((1ull << (word & 63)) - 1ull));
         return result;
     }
     // without a charge constraint every word is in the basis and the enumeration

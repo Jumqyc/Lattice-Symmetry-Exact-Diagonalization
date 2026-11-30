@@ -9,10 +9,10 @@ Three things are checked:
    little-group criterion is applied to the geometric momentum instead of to
    the integer label.
 
-2. **Character tables.**  The generic character table of an explicitly given
-   group (the class used for little groups, which are generic subgroups) must
-   agree with the hand-written tables of the named groups, and both must obey
-   the orthogonality relations.
+2. **Character tables.**  The table of a group built from its operations (the
+   form the little groups take, which are generic subgroups) must agree with the
+   table of the same group under its conventional names, and both must obey the
+   orthogonality relations.
 
 3. **Sectors.**  The sector decomposition is compared with direct
    diagonalisation, the dimensions are recomputed from characters, and every
@@ -39,8 +39,8 @@ except ImportError:                          # pragma: no cover
 from lattsymed import _kernel as kernel
 import reference
 from lattsymed.model import Coupling, Model
-from lattsymed.hilbert_action import circle_doublet
-from lattsymed.lattice_action import AffineAction, label_action
+from lattsymed.hilbert_action import circle_doublet, from_lattice_action
+from lattsymed.lattice_action import AffineAction, Lattice, label_action
 
 X = np.array([[0., 1.], [1., 0.]], dtype=complex)
 Y = np.array([[0., -1j], [1j, 0.]], dtype=complex)
@@ -65,13 +65,14 @@ def heisenberg(N1, N2, point_group, a1=A1, a2=A2) -> Model:
     directions = [(0, 1), (1, 0)]
     if np.allclose(np.linalg.norm(np.asarray(a1) - np.asarray(a2)), np.linalg.norm(a1)):
         directions.append((1, -1))
-    for i in range(N1):
-        for j in range(N2):
-            site = i * N2 + j
-            # the wrap bond is the instance j = N2 - 1 (i = N1 - 1)
-            for di, dj in directions:
-                partner = ((i + di) % N1) * N2 + (j + dj) % N2
-                m.add_coupling(Coupling(2, (site, partner), (X, X), (Y, Y), (Z, Z)))
+    m.add_coupling(Coupling(2, (0, 1), (X, X), (Y, Y), (Z, Z)))
+    # one seed per orbit: the first bond generates every image under the group;
+    # a direction the group does not mix needs a seed of its own
+    for di, dj in directions[1:]:
+        partner = (di % N1) * N2 + (dj % N2)
+        if not any(tuple(sorted(c.sites)) == tuple(sorted((0, partner)))
+                   for c in m.couplings):
+            m.add_coupling(Coupling(2, (0, partner), (X, X), (Y, Y), (Z, Z)))
     return m
 
 
@@ -156,7 +157,7 @@ def test_little_groups(verbose: bool = True) -> bool:
 # ══════════════════════════════════════════════════════════════════════════════
 
 def test_character_tables(tol: float = 1e-10, verbose: bool = True) -> bool:
-    '''Generic tables agree with the hand-written ones and are orthogonal.'''
+    '''A group's table agrees with its named table and is orthogonal.'''
     ok = True
     for pg in [twod.C2(), twod.C3(), twod.C4(), twod.C6(),
                twod.D3(), twod.D4(), twod.D6()]:
@@ -235,22 +236,21 @@ def test_sector_labels(tol: float = 1e-8, verbose: bool = True) -> bool:
                         m, action_translation(m, t), states, s2i, v))
                     worst = max(worst, abs(overlap - m.tr_group.character(k, t)))
                 # point group: one-dimensional irreps are diagonal on the sector
-                if alpha is not None:
-                    for op in ops:
-                        if lg.irrep_dim(alpha) != 1:
-                            continue
-                        overlap = np.vdot(v, apply_operator(
-                            m, action_point_group(m, op), states, s2i, v))
-                        worst = max(worst, abs(overlap - lg.character(alpha, op)))
-                    if lg.irrep_dim(alpha) > 1:
-                        for beta in lg.all_irrps():
-                            u = np.zeros_like(v)
-                            for op in ops:
-                                u += np.conj(lg.character(beta, op)) * apply_operator(
-                                    m, action_point_group(m, op), states, s2i, v)
-                            u *= lg.irrep_dim(beta) / len(ops)
-                            worst = max(worst, np.linalg.norm(
-                                u - (v if beta == alpha else 0.0)))
+                for op in ops:
+                    if lg.irrep_dim(alpha) != 1:
+                        continue
+                    overlap = np.vdot(v, apply_operator(
+                        m, action_point_group(m, op), states, s2i, v))
+                    worst = max(worst, abs(overlap - lg.character(alpha, op)))
+                if lg.irrep_dim(alpha) > 1:
+                    for beta in lg.all_irrps():
+                        u = np.zeros_like(v)
+                        for op in ops:
+                            u += np.conj(lg.character(beta, op)) * apply_operator(
+                                m, action_point_group(m, op), states, s2i, v)
+                        u *= lg.irrep_dim(beta) / len(ops)
+                        worst = max(worst, np.linalg.norm(
+                            u - (v if beta == alpha else 0.0)))
                 # spin flip
                 overlap = np.vdot(v, apply_operator(
                     m, action_flip(m), states, s2i, v))
@@ -383,24 +383,46 @@ def test_multi_site_cells(verbose: bool = True) -> bool:
         print(f"  {'✓' if rejected else 'FAIL'}  honeycomb with two species: "
               f"the sublattice exchange is refused")
 
-    # (iii) a glide: reflection in x followed by half a cell along y
+    # (iii) a glide: reflection in x followed by half a cell along y.  The
+    # geometry layer can express it and its square is the translation by one
+    # cell; the symmetry-resolved decomposition does not support non-symmorphic
+    # elements (their little-group representations are projective), so Model
+    # rejects the affine list explicitly.
     glide = AffineAction(np.array([[-1., 0.], [0., 1.]]), np.array([0., 0.5]))
     square = glide @ glide
     is_translation = bool(np.allclose(square.rotation, np.eye(2))
                           and np.allclose(square.translation, [0., 1.]))
-    # on a torus one cell tall the square of the glide is the identity, so the
-    # two elements are already a group
+    # on a torus one cell tall the square of the glide is the identity
     cell = {('C', 0): np.array([0., 0.]), ('C', 1): np.array([0., 0.5])}
-    model = Model(2, [(np.array([1., 0.]), 4), (np.array([0., 1.]), 1)], cell,
-                  point_group=[np.eye(2), glide])
-    accepted = (len(model.actions) == 2
-                and np.array_equal((model.hilbert[1].site * model.hilbert[1].site).perm,
-                                   np.arange(model.lattice.size_of_unit_cell)))
-    ok &= is_translation and accepted
+    lattice = Lattice([(np.array([1., 0.]), 4), (np.array([0., 1.]), 1)], cell)
+    permutation = from_lattice_action(glide, lattice)
+    accepted = np.array_equal((permutation * permutation).perm,
+                              np.arange(lattice.size_of_unit_cell))
+    rejected = False
+    try:
+        Model(2, [(np.array([1., 0.]), 4), (np.array([0., 1.]), 1)], cell,
+              point_group=[np.eye(2), glide])
+    except ValueError:
+        rejected = True
+    ok &= is_translation and accepted and rejected
     if verbose:
-        print(f"  {'✓' if is_translation and accepted else 'FAIL'}  glide on a two-site "
-              f"cell: glide^2 is the translation {square.translation.tolist()} "
-              f"{is_translation}, and the element is accepted {accepted}")
+        print(f"  {'✓' if is_translation and accepted and rejected else 'FAIL'}  glide on "
+              f"a two-site cell: glide^2 is the translation "
+              f"{square.translation.tolist()} {is_translation}, the geometry action is "
+              f"a permutation with square one {accepted}, and Model rejects the "
+              f"non-symmorphic list {rejected}")
+
+    # (iv) moving the origin has to move the site lookup with the coordinates: the
+    # identity must still act as the identity afterwards, or every operation is
+    # read as a translation by the old centre
+    lattice = Lattice([(a1, 3), (a2, 3)], {('A', 0): np.zeros(2)})
+    lattice.set_center_at(4)
+    identity = AffineAction.from_matrix(np.eye(2), 2).site_map(lattice)
+    centred = np.array_equal(identity, np.arange(lattice.size_of_unit_cell))
+    ok &= centred
+    if verbose:
+        print(f"  {'✓' if centred else 'FAIL'}  set_center_at: the identity still acts "
+              f"as the identity on the recentred lattice {centred}")
     return ok
 
 
@@ -427,19 +449,13 @@ def build_two_orbital_model() -> Model:
                   point_group=twod.D4(),
                   orbital_mixing={'C': lambda rot: np.kron(circle_doublet(1)(rot), spin)},
                   local_charge=(0, 1, 0, 1))
-    for i in range(2):
-        for j in range(2):
-            site = i * 2 + j
-            right = i * 2 + (j + 1) % 2
-            down = ((i + 1) % 2) * 2 + j
-            # a two-site ring has one bond per direction, so the same bond
-            # enters twice -- the model stays translation invariant
-            model.add_coupling(Coupling(4, (site, right), (local_ops[0], local_ops[0]),
-                                        (local_ops[1], local_ops[1]),
-                                        (local_ops[2], local_ops[2])))
-            model.add_coupling(Coupling(4, (site, down), (local_ops[0], local_ops[0]),
-                                        (local_ops[1], local_ops[1]),
-                                        (local_ops[2], local_ops[2])))
+    model.add_coupling(Coupling(4, (0, 1), (local_ops[0], local_ops[0]),
+                                (local_ops[1], local_ops[1]),
+                                (local_ops[2], local_ops[2])))
+    if not any(tuple(sorted(c.sites)) == (0, 2) for c in model.couplings):
+        model.add_coupling(Coupling(4, (0, 2), (local_ops[0], local_ops[0]),
+                                    (local_ops[1], local_ops[1]),
+                                    (local_ops[2], local_ops[2])))
     return model
 
 
@@ -501,6 +517,59 @@ def test_orbital_mixing(tol: float = 1e-9, verbose: bool = True) -> bool:
 # main
 # ══════════════════════════════════════════════════════════════════════════════
 
+def test_symmetry_guards(verbose: bool = True) -> bool:
+    """
+    The guards around spin_flip and the two-dimensional scope.
+
+    A uniform spin-flip-odd field is symmetrized by ``add_coupling`` but still
+    does not commute with F, so resolving the parity has to raise; a charge
+    assignment the spin flip maps onto itself must not be refused; and a
+    three-dimensional lattice is refused by Model with the right scope.
+    """
+    failures = []
+    field = Model(2, [(A1, 2), (A2, 2)], {('A', 0): np.array([0., 0.])},
+                  point_group=twod.D4())
+    field.add_coupling(Coupling(2, (0,), (Z,)))
+    try:
+        field.build_sectors(spin_flip=True)
+    except ValueError:
+        pass
+    else:
+        failures.append('a spin-flip-odd field was accepted with spin_flip=True')
+    orbital = Model(4, [(A1, 2), (A2, 2)], {('C', 0): np.array([0., 0.])},
+                    point_group=twod.D4(), local_charge=(0, 1, 0, 1))
+    try:
+        list(orbital.sector_specs(sztot=2, spin_flip=True))
+    except ValueError:
+        failures.append('a self-conjugate charge sector was refused')
+    three_d = np.array([0., 0., 1.])
+    try:
+        Model(2, [(A1, 2), (A2, 1), (three_d, 1)], {('A', 0): np.zeros(3)})
+    except ValueError:
+        pass
+    else:
+        failures.append('a three-dimensional lattice was accepted')
+    # a term added without its conjugate is not a Hermitian operator; the
+    # decomposition has to refuse it instead of diagonalizing the wrong operator
+    non_hermitian = Model(2, [(A1, 3), (A2, 3)], {('A', 0): np.zeros(2)})
+    non_hermitian.add_coupling(Coupling(2, (0, 1),
+                                        (np.array([[0., 0.], [1., 0.]]),
+                                         np.array([[0., 1.], [0., 0.]]))))
+    try:
+        non_hermitian.spectra(sztot=2)
+    except ValueError:
+        pass
+    else:
+        failures.append('a non-Hermitian Hamiltonian was accepted')
+    ok = not failures
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  symmetry guards: F-odd field refused, "
+              f"self-conjugate charge accepted, 3D lattice refused, non-Hermitian "
+              f"Hamiltonian refused"
+              + ('' if ok else ': ' + '; '.join(failures)))
+    return ok
+
+
 def main():
     if _edkern is None:
         print('  skipped: the C++ kernel is not built (python cpp/build.py)')
@@ -513,7 +582,8 @@ def main():
                      ('sector dimensions', test_dimensions_from_characters),
                      ('sector labels', test_sector_labels),
                      ('multi-site cells', test_multi_site_cells),
-                     ('orbital mixing', test_orbital_mixing)]:
+                     ('orbital mixing', test_orbital_mixing),
+                     ('symmetry guards', test_symmetry_guards)]:
         print(f'── {name} ──')
         results[name] = fn()
         print()
