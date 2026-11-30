@@ -1,5 +1,3 @@
-from typing import Iterator
-
 import numpy as np
 
 from ..group import FiniteGroup
@@ -122,18 +120,6 @@ class DihedralGroup(PointGroup):
             raise ValueError(f"a dihedral group has as many reflections as rotations, "
                              f"got {len(self._reflections)} reflections and {self.n} "
                              f"rotations")
-
-
-def cyclic_of_order(n: int) -> CyclicGroup:
-    '''
-    The cyclic group of order *n*.
-
-    Args:
-        n: the order.
-    Returns:
-        C*n*.
-    '''
-    return CyclicGroup(cyclic_operations(n))
 
 
 def dihedral_of_order(n: int) -> DihedralGroup:

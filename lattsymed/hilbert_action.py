@@ -189,23 +189,30 @@ def circle_doublet(m: int = 1):
 class MonomialAction:
     '''
     One symmetry operation on the computational basis: a site permutation plus a
-    monomial local action.
+    monomial local action at every site.
 
-        U(g)|σ> = Π_i φ_{s_i}(σ_i) |σ'>,
+        U(g)|σ> = Π_i φ_i(σ_i) |σ'>,
 
-    where the species of the source site selects the local permutation and
-    phase, and the site permutation moves the index.
+    where the local permutation and phase at the source site select the image of
+    its local state, and the site permutation moves the index.
+
+    The local action is data per site, not per species: two sites of the same
+    species may sit in different positions of the cell (different Wyckoff
+    positions), and the operation may act on their orbitals differently.
 
     Attributes:
         site: the site permutation (preimage convention, see ``Permutation``).
-        species: species of every site, in site-index order.
-        local: species -> ``(perm, phase)`` of the local action.
+        local: one ``(perm, phase)`` per site, or ``None`` where the site's
+            local state is left alone.  ``local[i]`` acts on the state of source
+            site ``i``.
     '''
 
-    def __init__(self, site: Permutation, species: list[str],
-                 local: dict[str, tuple[np.ndarray, np.ndarray]]):
+    def __init__(self, site: Permutation,
+                 local: list[tuple[np.ndarray, np.ndarray] | None]):
+        if len(local) != site.size:
+            raise ValueError(f"one local action per site is required: {len(local)} "
+                             f"local actions for {site.size} sites")
         self.site = site
-        self.species = species
         self.local = local
 
     def on_state(self, state: tuple[int, ...]) -> tuple[tuple[int, ...], complex]:
@@ -216,7 +223,7 @@ class MonomialAction:
         for i in range(len(state)):
             src = source[i]
             value = state[src]
-            action = self.local.get(self.species[src])
+            action = self.local[src]
             if action is None:
                 new[i] = value
             else:
@@ -238,4 +245,4 @@ class MonomialAction:
         Returns:
             The composed action.
         '''
-        return MonomialAction(translation * self.site, self.species, self.local)
+        return MonomialAction(translation * self.site, self.local)

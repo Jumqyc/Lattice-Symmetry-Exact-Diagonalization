@@ -67,7 +67,7 @@ def momentum_spectrum(model, sztot=None) -> np.ndarray:
             continue
         identity = _edkern.PhasedPermutation(list(range(sector.orbits)),
                                             [1.0 + 0.0j] * sector.orbits)
-        vectors = _edkern.isotypic_basis([identity], [1.0 + 0.0j], 1, sector.orbits)
+        vectors = _edkern.projected_basis([identity], [1.0 + 0.0j], 1, sector.orbits)
         block = _edkern.sector_block(basis, terms, sector, characters, vectors)
         values.append(np.linalg.eigvalsh(kernel.to_scipy(block).toarray()))
     return np.sort(np.concatenate(values))

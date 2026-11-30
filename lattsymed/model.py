@@ -35,6 +35,7 @@ from .lattice_action import (AffineAction, Lattice, TranslationGroup, label_acti
                             preserves_momentum)
 from .representation import PointGroup, Subgroup, TrivialGroup
 from .geometry import twod as _twod
+from .group import FiniteGroup, group_from_elements
 
 
 # key of a sector: (momentum label, little-group irrep, spin-flip parity)
@@ -71,6 +72,9 @@ class SectorSpec:
             half the parity ``-1`` block.
         translation_characters: the character of the momentum at every translation.
         little_characters: the character of the little group's irrep.
+        little_row: the first row of the little group's irrep matrices, one entry
+            per little-group element; it is what the projection onto one row of a
+            two-dimensional irrep uses in place of the character.
     '''
     key: SectorKey
     irrep_dim: int
@@ -78,6 +82,7 @@ class SectorSpec:
     characters: NDArray[np.complex128]
     translation_characters: NDArray[np.complex128]
     little_characters: NDArray[np.complex128]
+    little_row: NDArray[np.complex128]
 
 @dataclass
 class Sector:
@@ -172,12 +177,7 @@ class Model:
                 f"This model supports two-dimensional lattices; got {self.spatial_dim} "
                 "lattice directions.  The point-group tables live in lattsymed.geometry.twod.")
         self.point_group = self._as_point_group(point_group)
-        # the group's own multiplication table: the integer element is the index
-        # of the operation in the iteration order, so the table is the products
         operations = list(self.point_group)
-        products = {(first, second): self.point_group.group.multiply(first, second)
-                    for first in range(self.point_group.group.order)
-                    for second in range(self.point_group.group.order)}
 
         # ── translation group and its elementary site permutations ──────
         self.tr_group = TranslationGroup(tuple(int(n) for n in self.lattice.Nvec),
@@ -201,20 +201,22 @@ class Model:
         self.site_perms: list[Permutation] = []
         #: for every element of the group, the index of the action that stands for it
         self._representative: list[int] = []
-        self.local: list[dict[str, tuple[np.ndarray, np.ndarray]]] = []
+        self.local: list[list[tuple[np.ndarray, np.ndarray] | None]] = []
 
         def element_of(perm, local):
             '''The action of one element, as a hashable value.'''
             return (tuple(perm.perm),
-                    tuple(sorted((species, tuple(np.round(p, 8)),
-                                  tuple(np.round(phase, 8)))
-                                 for species, (p, phase) in local.items())))
+                    tuple(None if item is None else
+                          (tuple(item[0]), tuple(np.round(item[1], 8)))
+                          for item in local))
 
         for op in operations:
             action = AffineAction.from_matrix(op, self.spatial_dim)
             perm = from_lattice_action(action, self.lattice)   # rejects non-symmetries
-            local = {sp: extract_monomial(mixing(action.rotation))
-                     for sp, mixing in (orbital_mixing or {}).items()}
+            # the orbital action is given per species; the site's species picks it
+            by_species = {sp: self._canonical_local(extract_monomial(mixing(action.rotation)))
+                          for sp, mixing in (orbital_mixing or {}).items()}
+            local = [by_species.get(species) for species in self.species]
             # Two operations are the same action only when both the site
             # permutation and the local action agree -- on a small torus
             # distinct rotations can act alike.  The first of them keeps the
@@ -234,10 +236,19 @@ class Model:
             self.local.append(local)
 
         self.hilbert: list[MonomialAction] = [
-            MonomialAction(perm, self.species, local)
+            MonomialAction(perm, local)
             for perm, local in zip(self.site_perms, self.local)]
 
-        self._check_group_action(products)
+        self._check_actions(
+            self.point_group.group,
+            [self.hilbert[self._representative[element]]
+             for element in range(self.point_group.group.order)],
+            what="the point-group action")
+        #: the point group extended by the spin flip, built on first use
+        self._extended: Optional[tuple[FiniteGroup, list[MonomialAction]]] = None
+        #: little groups and cosets, by momentum label; they do not depend on the
+        #: couplings, so one computation per momentum is enough
+        self._little_cache: dict[tuple[int, ...], tuple[Subgroup, list[int]]] = {}
         self.couplings: list[Coupling] = []
 
     # ── geometry facade: the data lives on self.lattice ─────────────────
@@ -308,6 +319,16 @@ class Model:
                     "(non-symmorphic) actions are not supported by the decomposition.")
         return point_group
 
+    def _identity_local(self, local) -> bool:
+        '''Whether a local action is the identity; ``None`` means the identity.'''
+        return local is None or (
+            np.array_equal(local[0], np.arange(self.physical_dim))
+            and np.allclose(local[1], 1.0, atol=1e-10))
+
+    def _canonical_local(self, local):
+        '''The local action with the identity written as ``None``.'''
+        return None if self._identity_local(local) else local
+
     def _local_matrix(self, local) -> np.ndarray:
         '''The ``(d, d)`` monomial matrix of one species' local action.'''
         dim = self.physical_dim
@@ -334,50 +355,59 @@ class Model:
             middle = int(perm_second[source])
             perm[source] = perm_first[middle]
             phase[source] = phase_first[middle] * phase_second[source]
-        return perm, phase
+        return self._canonical_local((perm, phase))
 
-    def _check_group_action(self, products: dict[tuple[int, int], int]) -> None:
+    def _check_actions(self, group: FiniteGroup, actions: list[MonomialAction],
+                       what: str = 'the group action') -> None:
         '''
-        Check that the site permutation and local monomial are a representation.
+        Check that monomial actions are a representation of *group*.
 
-        The orbit of a coupling is symmetric by construction only when the map
-        from the group to its action is a homomorphism.  The translation part is
-        an affine map on the lattice, so composition is automatic there; the
-        point-group part, and especially a user-supplied ``orbital_mixing``, has
-        to be checked.
+        The site permutation and the local monomial at every site have to compose
+        the way the group table does, ``U(first) U(second) = U(first * second)``
+        for every ordered pair.  The check is exact -- permutations are compared
+        as arrays and local matrices entry by entry -- and it is the one place a
+        realization of a group is checked, so the point group, the spin flip and
+        any later internal symmetry go through it.
 
         Args:
-            products: the index of the product of every ordered pair.
+            group: the group whose table the actions have to realize.
+            actions: one monomial action per element, in element order.
+            what: what is being checked, for the error message.
         Raises:
-            ValueError: if the composed action is not the action of the product.
+            ValueError: if a product of two actions is not the action of the
+                product of their elements.
         '''
-        species = set(self.species)
-        for (i, j), k in products.items():
-            first = self._representative[i]
-            second = self._representative[j]
-            target = self._representative[k]
-            composed = self.site_perms[first] * self.site_perms[second]
-            if not np.array_equal(composed.perm, self.site_perms[target].perm):
-                raise ValueError(
-                    "The point group's action on the lattice sites is not a "
-                    f"representation: U[{i}] U[{j}] is not U[{k}].")
-            for name in species:
-                left = self._compose_local(self.local[first].get(name),
-                                           self.local[second].get(name))
-                right = self.local[target].get(name)
-                if left is None and right is None:
-                    continue
-                if left is None or right is None:
+        if len(actions) != group.order:
+            raise ValueError(f"one action per element is required: {len(actions)} "
+                             f"actions for a group of order {group.order}")
+        sites = len(actions[0].local)
+        for first in range(group.order):
+            for second in range(group.order):
+                target = group.multiply(first, second)
+                composed = actions[first].site * actions[second].site
+                if not np.array_equal(composed.perm, actions[target].site.perm):
                     raise ValueError(
-                        "The point group's action on the orbitals is not a "
-                        f"representation at species {name!r}: U[{i}] U[{j}] and U[{k}] "
-                        "differ.")
-                if not (np.array_equal(left[0], right[0])
-                        and np.allclose(left[1], right[1], atol=1e-10)):
-                    raise ValueError(
-                        "The point group's action on the orbitals is not a "
-                        f"representation at species {name!r}: U[{i}] U[{j}] and U[{k}] "
-                        "differ.")
+                        f"{what} is not a representation: the site permutation of "
+                        f"U[{first}] U[{second}] is not U[{target}]")
+                # the local action of U_first U_second at source site s is the
+                # first element's local action at the site the second carries s
+                # to, followed by the second element's at s
+                source = actions[second].site.inv().perm
+                for site in range(sites):
+                    left = self._compose_local(actions[first].local[int(source[site])],
+                                               actions[second].local[site])
+                    right = actions[target].local[site]
+                    if self._identity_local(left) and self._identity_local(right):
+                        continue
+                    if self._identity_local(left) or self._identity_local(right):
+                        raise ValueError(
+                            f"{what} is not a representation at site {site}: "
+                            f"U[{first}] U[{second}] and U[{target}] differ")
+                    if not (np.array_equal(left[0], right[0])
+                            and np.allclose(left[1], right[1], atol=1e-10)):
+                        raise ValueError(
+                            f"{what} is not a representation at site {site}: "
+                            f"U[{first}] U[{second}] and U[{target}] differ")
 
     # ── Hamiltonian construction ────────────────────────────────────────────
 
@@ -438,8 +468,7 @@ class Model:
         moved_sites = [int(image[int(site)]) for site in sites]
         moved = []
         for site, operator in zip(sites, term):
-            species = self.species[int(site)]
-            matrix = self._local_matrix(action.local.get(species))
+            matrix = self._local_matrix(action.local[int(site)])
             moved.append(matrix @ np.asarray(operator, dtype=complex) @ matrix.conj().T)
         return self._canonical_term(moved_sites, moved)
 
@@ -534,6 +563,9 @@ class Model:
             *k* invariant, and the parent element of one representative of every
             *right* coset ``G_k \\ G_pt``.
         '''
+        key = tuple(k)
+        if key in self._little_cache:
+            return self._little_cache[key]
         operations = list(self.point_group)
         group = self.point_group.group
         preserving = [position for position, op in enumerate(operations)
@@ -548,7 +580,9 @@ class Model:
         else:
             little = _twod.group_of_subgroup(
                 subgroup, [operations[position] for position in preserving])
-        return Subgroup(little, embedding), cosets
+        result = (Subgroup(little, embedding), cosets)
+        self._little_cache[key] = result
+        return result
 
     def _spin_flip_action(self) -> MonomialAction:
         '''
@@ -560,12 +594,11 @@ class Model:
         Returns:
             The monomial action of the spin flip.
         '''
-        local = {sp: (np.array([self.physical_dim - 1 - i
-                                for i in range(self.physical_dim)]),
-                      np.ones(self.physical_dim, dtype=complex))
-                 for sp in set(self.species)}
-        return MonomialAction(Permutation(np.arange(self.lattice.size_of_unit_cell)),
-                              self.species, local)
+        flip = (np.array([self.physical_dim - 1 - i
+                          for i in range(self.physical_dim)]),
+                np.ones(self.physical_dim, dtype=complex))
+        sites = self.lattice.size_of_unit_cell
+        return MonomialAction(Permutation(np.arange(sites)), [flip] * sites)
 
     def build_sectors(self, sztot: Optional[int] = None,
                       spin_flip: bool = False
@@ -630,8 +663,87 @@ class Model:
         '''
         self._check_hermitian()
         self._check_spin_flip(sztot, spin_flip)
-        return kernel.spectra(self, count=count, sztot=sztot, spin_flip=spin_flip,
-                              cache=cache)
+        # the blocks at the momenta of one star are unitarily equivalent, so only
+        # the star's representative is solved and its levels are copied; the copy
+        # needs the correspondence of the little groups' irreps, which is not the
+        # identity of their labels (B1 at one momentum can be B2 at another)
+        representatives = self.star_representatives()
+        representatives_keys = {spec.key for spec in self.sector_specs(sztot, spin_flip)
+                                if tuple(spec.key[0]) == representatives[tuple(spec.key[0])]}
+        computed = kernel.spectra(self, count=count, sztot=sztot, spin_flip=spin_flip,
+                                  cache=cache, only=representatives_keys)
+        levels: dict[SectorKey, NDArray[np.float64]] = {}
+        for key, values in computed.items():
+            k = tuple(key[0])
+            levels[key] = values
+            for image in _star(self, k):
+                image = tuple(image)
+                if image == k:
+                    continue
+                irrep = self._irrep_in_star(k, image, key[1])
+                levels[(image, irrep, key[2])] = values
+        return levels
+
+    def star_representatives(self) -> dict[tuple[int, ...], tuple[int, ...]]:
+        '''
+        One representative of every momentum star, for every momentum.
+
+        Returns:
+            A dict from a momentum label to the smallest label of its star.
+        '''
+        return {tuple(k): tuple(min(_star(self, k))) for k in self.tr_group.all_momenta()}
+
+    def _irrep_in_star(self, representative: tuple[int, ...], k: tuple[int, ...],
+                       irrep: str) -> str:
+        '''
+        The label at *k* of the irrep that *irrep* induces at the star's representative.
+
+        The little groups at *k* and at its representative are conjugate
+        subgroups, and their irreps correspond by conjugating the character.  The
+        labels of a dihedral group depend on the orientation, so the
+        correspondence is read off the numeric tables instead of assumed: B1 at
+        one momentum can be B2 at another.
+
+        Args:
+            representative: the star's representative momentum label.
+            k: a momentum label in the star of *representative*.
+            irrep: a label of an irrep of the little group at *representative*.
+        Returns:
+            The label of the corresponding irrep of the little group at *k*.
+        Raises:
+            ValueError: if no point-group operation carries *representative* to
+                *k*, or if the conjugated character matches no irrep.
+        '''
+        vectors = self.lattice.supercell_vectors
+        Nvec = self.lattice.Nvec
+        rotation = None
+        for position, op in enumerate(self.point_group):
+            image = tuple(int(x) for x in
+                          (label_action(op, vectors).T @ np.asarray(representative)) % Nvec)
+            if image == tuple(k):
+                rotation = position
+                break
+        if rotation is None:
+            raise ValueError(f"no point-group operation carries {representative} to {k}")
+        group = self.point_group.group
+        inverse = group.inverse(rotation)
+        source, _ = self.little_group(representative)
+        target, _ = self.little_group(k)
+        source_position = {int(element): index
+                           for index, element in enumerate(source.embedding)}
+        # the label action is a right action (k -> M^T k), so the little group at
+        # k is R^-1 G_k0 R and the character of the image at g is the source
+        # character at R g R^-1
+        conjugated = [group.multiply(group.multiply(rotation, int(element)), inverse)
+                      for element in target.embedding]
+        wanted = [source.character_at(irrep, source_position[element])
+                  for element in conjugated]
+        for label in target.all_irrps():
+            values = [target.character_at(label, index) for index in range(len(target))]
+            if np.allclose(values, wanted, atol=1e-6):
+                return label
+        raise ValueError(f"the irrep {irrep!r} of the little group at {representative} "
+                         f"has no image at {k}")
 
     def sector_specs(self, sztot: Optional[int] = None, spin_flip: bool = False
                      ) -> Iterator[SectorSpec]:
@@ -672,6 +784,7 @@ class Model:
                 little_characters = np.array(
                     [little.character_at(alpha, element) for element in range(len(little))],
                     dtype=complex)
+                little_row = np.asarray(little.irrep_row(alpha), dtype=complex)
                 characters = self._induced_character(k, alpha, little, cosets, rotations)
                 little_dim = little.irrep_dim(alpha)
                 irrep_dim = len(cosets) * little_dim
@@ -683,7 +796,8 @@ class Model:
                                      little_dim=little_dim,
                                      characters=full,
                                      translation_characters=translations,
-                                     little_characters=little_characters)
+                                     little_characters=little_characters,
+                                     little_row=little_row)
 
     def _induced_character(self, k, alpha, little, cosets, rotations) -> NDArray[np.complex128]:
         '''
@@ -796,6 +910,47 @@ class Model:
         if spin_flip:
             self._check_spin_flip_symmetry()
 
+    def _extended_actions(self) -> tuple[FiniteGroup, list[MonomialAction]]:
+        '''
+        The point group extended by the spin flip, and its Hilbert actions.
+
+        The spin flip has to commute with the point group (the check that reads
+        this is what establishes it), so the acting group is the direct product
+        ``G_pt x Z_2``.  Its element ``(g, s)`` acts as ``F^s U_g``: the site
+        permutation is the one of ``g``, and the local monomial is the one of
+        ``g`` followed by the flip.  The group's element ``s * |G_pt| + g`` is
+        ``(g, s)``.
+
+        Returns:
+            ``(group, actions)``: the extended group, and one monomial action
+            per element.
+        '''
+        if self._extended is not None:
+            return self._extended
+        base = self.point_group.group
+        flip = self._spin_flip_action()
+        sites = len(flip.local)
+
+        def multiply(first, second):
+            return (base.multiply(first[0], second[0]), (first[1] + second[1]) % 2)
+
+        elements = [(element, parity) for parity in (0, 1)
+                    for element in range(base.order)]
+        group, _ = group_from_elements(elements, multiply, lambda element: element)
+        actions: list[MonomialAction] = []
+        for parity in (0, 1):
+            for element in range(base.order):
+                base_action = self.hilbert[self._representative[element]]
+                if parity == 0:
+                    actions.append(base_action)
+                    continue
+                local = [self._compose_local(flip.local[site],
+                                             base_action.local[site])
+                         for site in range(sites)]
+                actions.append(MonomialAction(base_action.site, local))
+        self._extended = (group, actions)
+        return self._extended
+
     def _check_spin_flip_symmetry(self) -> None:
         '''
         Check that the spin flip commutes with the Hamiltonian and the group.
@@ -821,19 +976,11 @@ class Model:
                 "The spin flip does not commute with the Hamiltonian: resolving the "
                 "spin-flip parity would project onto subspaces the Hamiltonian maps "
                 "out of.  Drop spin_flip=True or remove the spin-flip-odd terms.")
-        for action in self.hilbert:
-            for species in set(self.species):
-                first = self._compose_local(flip.local.get(species), action.local.get(species))
-                second = self._compose_local(action.local.get(species), flip.local.get(species))
-                same = (first is None and second is None) or (
-                    first is not None and second is not None
-                    and np.array_equal(first[0], second[0])
-                    and np.allclose(first[1], second[1], atol=1e-10))
-                if not same:
-                    raise ValueError(
-                        "The spin flip does not commute with the point-group action "
-                        f"on species {species!r}; the parity sectors would not be "
-                        "invariant under the group.")
+        # F is an element of G x Z_2: the one realization check covers F^2 = 1 and
+        # the commutation of F with every point-group element
+        group, actions = self._extended_actions()
+        self._check_actions(group, actions,
+                            what="the spin flip together with the point-group action")
 
     def _check_spin_flip_sector(self, sztot, spin_flip: bool) -> None:
         '''

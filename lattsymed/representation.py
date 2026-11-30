@@ -8,9 +8,10 @@ this module only names its rows the way the irreps of a two-dimensional point
 group are named: by the character of the rotation generator and of a reflection.
 The names are a rule about the structure of the group, not a second table.
 
-The helpers that compare operations and group them into cosets stay here for the
-layers that still address a group element by its matrix; the integer element is
-the group's own name for it.
+An operation is compared through the canonical key ``_op_key``: the layers that
+work in coordinates address an element by its matrix, and the key is what turns
+that matrix back into the integer element.  The integer element is the group's
+own name for it.
 '''
 
 from __future__ import annotations
@@ -312,6 +313,46 @@ class PointGroup:
         '''
         return int(round(float(np.real(self.character_at(irrep, self.group.identity)))))
 
+    def irrep_row(self, irrep: str) -> np.ndarray:
+        '''
+        The first row of the irrep's matrices, one entry per element.
+
+        The projection onto one row of a two-dimensional irrep uses these numbers
+        in place of the character: ``P^alpha_11 = (d/|G|) sum_g conj(D_11(g)) U(g)``.
+        For a one-dimensional irrep the row is the character itself.
+
+        The two-dimensional irreps are the dihedral doublets ``E_j``, written in
+        the basis where the rotation generator is diagonal:
+        ``D(r^m) = diag(omega^{jm}, omega^{-jm})`` with ``omega = exp(2 pi i / n)``.
+        The first reflection swaps the two components, so the first row of a
+        reflection is 0.
+
+        Args:
+            irrep: one of the labels ``all_irrps`` returns.
+        Returns:
+            The first row, one complex entry per element.
+        Raises:
+            ValueError: if *irrep* is not a label of this group, or if a
+                two-dimensional irrep is asked of a group that has none.
+        '''
+        label = self._labels[irrep] if self._labels and irrep in self._labels else irrep
+        if label not in self._generic:
+            raise ValueError(f"Unknown irreducible representation: {irrep}")
+        dimension = self.irrep_dim(irrep)
+        if dimension == 1:
+            return np.array([self._generic[label][element]
+                             for element in range(len(self._operations))], dtype=complex)
+        if not self._reflections:
+            raise ValueError(f"the irrep {irrep!r} is two-dimensional, but a cyclic group "
+                             f"has one-dimensional irreps only")
+        power = int(label[1:])
+        omega = np.exp(2j * np.pi * power / self.n)
+        row = np.zeros(len(self._operations), dtype=complex)
+        for element, op in enumerate(self._operations):
+            if np.linalg.det(op) > 0:
+                row[element] = omega ** self._rotation_power(op)
+        return row
+
 
 @dataclass(frozen=True)
 class Subgroup:
@@ -352,6 +393,10 @@ class Subgroup:
     def character_at(self, irrep: str, element: int) -> complex:
         '''The character of one irrep at one integer element of the subgroup.'''
         return self.group.character_at(irrep, element)
+
+    def irrep_row(self, irrep: str) -> np.ndarray:
+        '''The first row of one irrep's matrices, one entry per subgroup element.'''
+        return self.group.irrep_row(irrep)
 
 
 class TrivialGroup(PointGroup):

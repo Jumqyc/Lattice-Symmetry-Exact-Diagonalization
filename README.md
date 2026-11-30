@@ -4,10 +4,12 @@ Exact diagonalisation of lattice models resolved by the symmetry of the lattice:
 translation sectors (momentum labels), the little group at each momentum, induced
 representations of the point group, monomial orbital actions, and the spin flip.
 
-The group theory, the model description and the API are Python.  Everything that
-loops over states, columns or group elements is a C++ extension, and the Python
-side builds nothing but the arrays the kernel takes: the sectors are produced by
-the kernel and handed back as sparse matrices.
+The group theory, the model description and the API are Python: a group is an
+integer multiplication table with a numeric character table, and the little
+groups, the induced characters and the star correspondences are read from it.
+Everything that loops over states or columns of the Hilbert space is a C++
+extension, and the Python side builds nothing but the arrays the kernel takes:
+the sectors are produced by the kernel and handed back as sparse matrices.
 
 Every object that scales with the Hilbert space is sparse, and the sector is
 carried as one thing: `SectorSpec` holds a sector's key, the induced irrep
@@ -54,12 +56,21 @@ mislabelled.
 
 ```python
 model.add_coupling(Coupling(2, (0, 1), (X, X), (Y, Y), (Z, Z)))
-model.spectra(sztot=8, count=4)                 # build each sector's block, then solve it
+model.spectra(sztot=8, count=4)                 # the lowest levels, one momentum per star
 model.spectra(sztot=8, count=4, cache=False)    # never build it: apply the product per step
 model.build_sectors(sztot=8)                    # keep the adapted vectors and the blocks
 for spec in model.sector_specs(sztot=8):        # one sector with the whole group's character
     ...
 ```
+
+`spectra` solves one momentum per star: the blocks at the momenta of a star are
+unitarily equivalent, so the levels are computed once and copied to the other
+momenta, with the little groups' irreps matched by conjugating the character --
+the labels are orientation dependent, so B1 at one momentum can be B2 at another.
+Inside a sector it projects onto one row of a two-dimensional little-group irrep
+(the other rows are unitarily equivalent), so the internal block is half the size;
+the returned list still has one entry per copy of a level.  `build_sectors` builds
+every block, isotypic and complete.
 
 A `Coupling` is a **seed**.  `add_coupling` adds the seed and its orbit under the
 declared lattice group -- every translation and every distinct point-group image,
@@ -67,9 +78,11 @@ with the local operators conjugated by the action's monomial local part -- and
 copies the coefficient unchanged to every image.  The contract is one seed per
 orbit.  A model that should not be invariant under the declared group is
 expressed with a smaller group, not with a literal non-invariant term: the
-constructor checks that the point-group action is a representation (closure, site
-permutation, monomial local action including `orbital_mixing`), and there is no
-post-hoc check of the couplings to repair.  The couplings have to give a
+constructor checks that the monomial actions realize the group: the site
+permutation and the local monomial at every site have to compose as the
+multiplication table says, including `orbital_mixing`, and the spin flip goes
+through the same check as an element of `G x Z_2`.  There is no post-hoc check of
+the couplings to repair.  The couplings have to give a
 Hermitian operator: `spectra` and `build_sectors` refuse a term whose conjugate
 is missing, which would otherwise be diagonalised as if it were Hermitian.
 
@@ -117,15 +130,15 @@ package is imported from the checkout.
 
 Each file is a standalone script, not a pytest module: the checks take a model as
 an argument, so pytest would collect them as broken tests.  The seven scripts
-together run 93 checks.  Run them from the repository root:
+together run 95 checks.  Run them from the repository root:
 
 ```sh
 .venv/bin/python test/test_group.py          # the group core against independent formulas
 .venv/bin/python test/test_heisenberg.py     # momentum sectors against direct ED
-.venv/bin/python test/test_pointgroup.py     # little groups, sectors, labels, construction, orbitals
+.venv/bin/python test/test_pointgroup.py     # little groups, sectors, labels, star copies, orbitals
 .venv/bin/python test/test_induced_char.py   # induced characters, one momentum per star
 .venv/bin/python test/test_chilbert.py       # kernel basis, actions, momentum basis
-.venv/bin/python test/test_csector.py        # sector blocks, their spectra, Lanczos, a complex-hopping ring
+.venv/bin/python test/test_csector.py        # sector blocks, their spectra, row projection, Lanczos, a complex ring
 .venv/bin/python test/test_spin_one.py       # AKLT: spin one, a bulk singlet, edge states
 ```
 

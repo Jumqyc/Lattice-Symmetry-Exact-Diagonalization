@@ -68,10 +68,12 @@ together with the combinations of a rotation with a fractional translation that 
 glide plane or a screw axis provides. It acts on the computational basis by
 permuting the sites and, at every site, by a monomial map on the local states;
 the latter is what allows a unit cell with several orbitals and a nontrivial
-action on them. An internal symmetry, the spin flip, is independent of all this
-and is treated separately. The affine elements belong to the geometry layer; the
-symmetry-resolved decomposition below assumes a symmorphic action, and
-Section~\ref{sec:little} says what the non-symmorphic case would need.
+action on them. An internal symmetry, the spin flip, commutes with the space
+group; it is resolved as the second factor of
+$G_{\mathrm{latt}}\times\mathbb{Z}_2$, and Section~\ref{sec:spin} treats it.
+The affine elements belong to the geometry layer; the symmetry-resolved
+decomposition below assumes a symmorphic action, and Section~\ref{sec:little}
+says what the non-symmorphic case would need.
 
 The decomposition proceeds in two steps, and the two steps are the reason the
 whole thing is practical. Translations form an abelian normal subgroup, so their
@@ -758,12 +760,12 @@ seed's coefficient unchanged to every image.  The coupling list is therefore
 closed under the group by construction, and the contract is one seed per orbit;
 a model that should not be invariant under the declared group is written with a
 smaller group, not with a literal non-invariant term.  What the constructor
-checks instead is that the point-group action is a representation: the operations
-are closed under multiplication and contain the identity, every operation
-permutes the sites, and the local monomial matrices compose correctly, including
-the user-supplied \texttt{orbital\_mixing}.  The model is two-dimensional and
-symmorphic; a non-symmorphic action is rejected at construction
-(Section~\ref{sec:little}).
+checks instead is that the monomial actions are a realization of the group: the
+site permutation and the local monomial at every site have to compose as the
+multiplication table says, which covers the user-supplied
+\texttt{orbital\_mixing}; the spin flip goes through the same check as an element
+of $G\times\mathbb{Z}_2$.  The model is two-dimensional and symmorphic; a
+non-symmorphic action is rejected at construction (Section~\ref{sec:little}).
 
 \item \textbf{Momentum sectors.} Walk the computational basis once into its
 translation orbits: every orbit is collected, its representative is the smallest
@@ -804,7 +806,17 @@ which the character fixes; the implementation checks the number against that
 prediction and raises when they disagree.  The result is a sparse $V$, one
 support per orbit, and the block is $V^{\dagger}B^{\dagger}HBV$ from step~6, or
 the same product applied matrix-free.  It is the last object in the pipeline
-whose size is set by the sector.
+whose size is set by the sector.  For a two-dimensional irrep one may project
+onto one row of its matrices instead of onto the whole isotypic component: the
+isotypic block is the direct sum of $d_\alpha$ identical copies, so one row
+halves it.  The row projector is the same construction with the character
+replaced by the first row $D^\alpha_{11}(r)$, and the spectra are computed that
+way and the levels repeated $d_\alpha$ times, which keeps the returned list
+complete.  The momenta of one star have unitarily equivalent blocks, so when only
+the levels are wanted one momentum per star is projected and its levels are
+copied to the rest, with the little groups' irreps matched by conjugating the
+character -- the labels depend on the orientation, so $B_1$ at one momentum can
+be $B_2$ at another.
 
 \item \textbf{Diagonalize.} The eigensolver is a Lanczos recurrence with full
 reorthogonalization and a thick restart.  The operator is applied through the
@@ -860,6 +872,13 @@ $E_0 = -44.9139328337$ in units where the Heisenberg coupling is written with
 Pauli matrices, agrees with a Lanczos diagonalization of the same Hamiltonian to
 all ten printed digits.
 
+\paragraph{Stars and rows.} The levels at the momenta of one star are copied from
+the star's representative; the test compares the copied levels with the block of
+every momentum, which is what catches a wrong matching of the little groups'
+irreps (the union of the spectra would still be right).  For a two-dimensional
+irrep the row-projected block is half the isotypic one, and doubling its spectrum
+reproduces the isotypic block's.
+
 \paragraph{Labels.} Each adapted vector carries a momentum, an irrep label and a
 parity; applying the corresponding operators to it returns the same vector with
 the expected phase, to $10^{-15}$. This is the check that catches a missing Bloch
@@ -871,18 +890,24 @@ does,
 \begin{equation}
   U(g)U(h) = U(gh),
 \end{equation}
-and the character tables of all little groups that occur are orthonormal and
-satisfy $\sum_\alpha d_\alpha^2 = |\Gk|$. Nothing generic is needed to write them
-down: a finite subgroup of $\mathrm{O}(2)$ is cyclic or dihedral, so its
-characters are known in closed form from the order $n$ of its rotation subgroup
-and from whether it contains a reflection. For $C_n$ the irreps are labelled by
+and this is checked once, as a realization of the integer multiplication table:
+the site permutation and the local monomial at every site have to compose as the
+table says, and the spin flip is checked as the second factor of
+$G\times\mathbb{Z}_2$.  The character tables are computed numerically from the
+class algebra, not read off a formula: the class multiplication constants are
+integers, the matrices that multiply by the class sums commute, a random real
+combination of them has one eigenvector per irrep, and the eigenvalue of a class
+sum is $|C_i|\chi(g_i)/d$.  The dimension follows from the orthogonality of the
+characters, and the whole table is checked against the orthogonality relations.
+The closed forms are then used only to name the rows -- for $C_n$ the irreps are
 $j = 0,\dots,n-1$ with $\chi_j(r^m) = \ee^{2\pi \ii j m/n}$; for $D_n$ they are
-$A_1$, $A_2$ (and $B_1$, $B_2$ when $n$ is even), which differ only on the
-reflections, together with $(n-1)/2$ two-dimensional irreps
-$E_j$ with $\chi_{E_j}(r^m) = 2\cos(2\pi j m/n)$ on rotations and character $0$ on
-reflections. What the construction does rely on is that the operations really form
-a group: a set of matrices that is not closed produces a meaningless table and
-therefore meaningless sectors, so closure is checked when the model is built.
+$A_1$, $A_2$ (and $B_1$, $B_2$ when $n$ is even), together with $(n-1)/2$
+two-dimensional irreps $E_j$ with $\chi_{E_j}(r^m) = 2\cos(2\pi j m/n)$ on
+rotations and character $0$ on reflections -- and the tests compare the numeric
+table with them.  What the construction does rely on is that the operations
+really form a group: a set of matrices that is not closed produces a meaningless
+table and therefore meaningless sectors, so closure is checked when the model is
+built.
 
 \begin{table}[t]
 \centering

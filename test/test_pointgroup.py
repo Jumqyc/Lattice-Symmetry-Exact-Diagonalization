@@ -513,6 +513,57 @@ def test_orbital_mixing(tol: float = 1e-9, verbose: bool = True) -> bool:
     return ok
 
 
+def test_star_replication(verbose: bool = True) -> bool:
+    """
+    ``spectra`` solves one momentum per star and copies the levels to the star.
+
+    Two things are checked.  The copy is right only if the little groups' irreps
+    are matched through the conjugation, not through their labels (B1 at one
+    momentum can be B2 at another), so the block spectra of the matched sectors
+    must agree at every momentum of the star.  And the levels ``spectra`` returns
+    must be eigenvalues of the sector's block, with the lowest one exact.
+    """
+    ok = True
+    worst = 0.0
+    sectors = 0
+    for model, sztot in ((heisenberg(4, 4, twod.D4()), 8),
+                         (heisenberg(3, 3, twod.D6(), T1, T2), None)):
+        blocks = model.build_sectors(sztot=sztot)
+        levels = model.spectra(sztot=sztot, count=2)
+        ok &= set(levels) == set(blocks)
+        representatives = model.star_representatives()
+        # the matched sectors of a star must have the same block spectrum
+        for k0 in set(representatives.values()):
+            little, _ = model.little_group(k0)
+            for k in representatives:
+                if representatives[k] != k0 or tuple(k) == k0:
+                    continue
+                for alpha0 in little.all_irrps():
+                    key0 = (k0, alpha0, None)
+                    key = (tuple(k), model._irrep_in_star(k0, tuple(k), alpha0), None)
+                    if key0 not in blocks or key not in blocks:
+                        continue
+                    first = np.sort(np.linalg.eigvalsh(blocks[key0].hamiltonian.toarray()))
+                    second = np.sort(np.linalg.eigvalsh(blocks[key].hamiltonian.toarray()))
+                    if len(first) != len(second):
+                        ok = False
+                        continue
+                    worst = max(worst, float(np.max(np.abs(first - second))))
+        # and what spectra returns must be levels of the sector
+        for key, values in levels.items():
+            dense = np.sort(np.linalg.eigvalsh(blocks[key].hamiltonian.toarray()))
+            distance = np.min(np.abs(np.asarray(values)[:, None] - dense[None, :]), axis=1)
+            worst = max(worst, float(np.max(distance)))
+            ok &= abs(float(np.sort(values)[0]) - float(dense[0])) < 1e-8
+            sectors += 1
+    ok &= worst < 1e-8
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  star replication: {sectors} sectors over two "
+              f"lattices, matched block spectra and returned levels agree, max "
+              f"deviation {worst:.1e}")
+    return ok
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # main
 # ══════════════════════════════════════════════════════════════════════════════
@@ -542,6 +593,27 @@ def test_symmetry_guards(verbose: bool = True) -> bool:
         list(orbital.sector_specs(sztot=2, spin_flip=True))
     except ValueError:
         failures.append('a self-conjugate charge sector was refused')
+    # a local action that does not commute with the flip is not a representation
+    # of G x Z_2: the spin flip has to be refused even though the charge sector is
+    # self-conjugate and the Hamiltonian is empty
+    shift = np.array([[0., 0., 0., 1.], [1., 0., 0., 0.],
+                      [0., 1., 0., 0.], [0., 0., 1., 0.]])
+
+    def twist(rot):
+        power = int(round((np.arctan2(rot[1, 0], rot[0, 0]) % (2 * np.pi))
+                          / (np.pi / 2))) % 4
+        return np.linalg.matrix_power(shift, power)
+
+    non_commuting = Model(4, [(A1, 2), (A2, 2)], {('C', 0): np.array([0., 0.])},
+                          point_group=twod.C4(), orbital_mixing={'C': twist},
+                          local_charge=(0, 1, 0, 1))
+    try:
+        list(non_commuting.sector_specs(sztot=2, spin_flip=True))
+    except ValueError:
+        pass
+    else:
+        failures.append('a spin flip that does not commute with the orbitals was '
+                        'accepted')
     three_d = np.array([0., 0., 1.])
     try:
         Model(2, [(A1, 2), (A2, 1), (three_d, 1)], {('A', 0): np.zeros(3)})
@@ -564,8 +636,8 @@ def test_symmetry_guards(verbose: bool = True) -> bool:
     ok = not failures
     if verbose:
         print(f"  {'✓' if ok else 'FAIL'}  symmetry guards: F-odd field refused, "
-              f"self-conjugate charge accepted, 3D lattice refused, non-Hermitian "
-              f"Hamiltonian refused"
+              f"self-conjugate charge accepted, non-commuting flip refused, 3D lattice "
+              f"refused, non-Hermitian Hamiltonian refused"
               + ('' if ok else ': ' + '; '.join(failures)))
     return ok
 
@@ -581,6 +653,7 @@ def main():
                      ('sector spectra', test_sector_spectra),
                      ('sector dimensions', test_dimensions_from_characters),
                      ('sector labels', test_sector_labels),
+                     ('star replication', test_star_replication),
                      ('multi-site cells', test_multi_site_cells),
                      ('orbital mixing', test_orbital_mixing),
                      ('symmetry guards', test_symmetry_guards)]:

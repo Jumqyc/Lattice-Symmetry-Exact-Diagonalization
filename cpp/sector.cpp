@@ -95,11 +95,11 @@ private:
 }  // namespace
 
 
-SectorVectors isotypic_basis(const std::vector<PhasedPermutation>& actions,
-                             const std::vector<Complex>& characters,
-                             int dim, int column_count, int threads)
+SectorVectors projected_basis(const std::vector<PhasedPermutation>& actions,
+                              const std::vector<Complex>& coefficients,
+                              int dim, int column_count, int threads)
 {
-    const int groups = static_cast<int>(characters.size());
+    const int groups = static_cast<int>(coefficients.size());
     if (static_cast<int>(actions.size()) != groups)
         throw std::invalid_argument("one action per character is required");
     const std::vector<std::vector<int>> orbits = column_orbits(actions, column_count);
@@ -118,14 +118,14 @@ SectorVectors isotypic_basis(const std::vector<PhasedPermutation>& actions,
             const int size = static_cast<int>(orbit.size());
             for (int i = 0; i < size; ++i) local[orbit[i]] = i;
 
-            // the rank the character predicts on this orbit, from the trace of the
-            // projector: it is what the orthonormalisation below has to reproduce
+            // the rank the coefficients predict on this orbit, from the trace of
+            // the projector: it is what the orthonormalisation below has to reproduce
             Complex trace{0.0, 0.0};
             for (int g = 0; g < groups; ++g) {
                 Complex fixed{0.0, 0.0};
                 for (int i = 0; i < size; ++i)
                     if (local[actions[g].act[orbit[i]]] == i) fixed += actions[g].phase[orbit[i]];
-                trace += std::conj(characters[g]) * fixed;
+                trace += std::conj(coefficients[g]) * fixed;
             }
             const int expected = static_cast<int>(std::lround(
                 (static_cast<double>(dim) / static_cast<double>(groups)) * trace.real()));
@@ -138,7 +138,7 @@ SectorVectors isotypic_basis(const std::vector<PhasedPermutation>& actions,
                 candidate.assign(size, Complex{0.0, 0.0});
                 for (int g = 0; g < groups; ++g) {
                     const int to = local[actions[g].act[orbit[x]]];
-                    candidate[to] += std::conj(characters[g]) * actions[g].phase[orbit[x]]
+                    candidate[to] += std::conj(coefficients[g]) * actions[g].phase[orbit[x]]
                                      * (static_cast<double>(dim) / static_cast<double>(groups));
                 }
                 // two passes of modified Gram-Schmidt over the accepted supports; a
@@ -165,8 +165,8 @@ SectorVectors isotypic_basis(const std::vector<PhasedPermutation>& actions,
             }
             if (static_cast<int>(accepted.size()) != expected)
                 throw std::runtime_error(
-                    "the isotypic component of an orbit has the wrong dimension: the "
-                    "character table and the action on the sector disagree");
+                    "the projected component of an orbit has the wrong dimension: the "
+                    "coefficients and the action on the sector disagree");
 
             // one column per accepted vector: the sector columns are the orbit's
             // own indices, which is what the block multiplication expects

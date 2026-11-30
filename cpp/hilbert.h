@@ -105,7 +105,6 @@ public:
     void prefix_charges(const std::vector<int>& digits, std::vector<int>& prefix) const;
 
     /** The charge of one local state. */
-    int local_charge(int state) const { return charge_[state]; }
 
     /**
      * @param word packed basis state.

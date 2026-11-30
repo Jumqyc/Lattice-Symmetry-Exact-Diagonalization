@@ -44,23 +44,29 @@ struct SectorVectors {
 
 /**
  * @param actions the action of every element of the little group on the columns.
- * @param characters chi_alpha of the irrep, one per element of *actions*.
+ * @param coefficients the projector's coefficients, one per element of *actions*:
+ *        the character chi_alpha for the isotypic projector, or the first row
+ *        D^alpha_11 of the irrep matrices for the projector onto one row of a
+ *        two-dimensional irrep.
  * @param dim dimension d_alpha of the irrep.
  * @param column_count number of columns of the sector.
- * @detail For every orbit the projected basis vectors (d_alpha/|G|) sum_r
- *         chi*_alpha(r) U(r) e_x are formed and orthonormalized in place; the
- *         image of the projector is spanned by them, so this is an orthonormal
- *         basis of the alpha-isotypic component of the orbit.  The work is done
- *         on the size of the orbit, and the dimension that comes out is
- *         compared against the trace of the projector, which the character
- *         fixes: a mismatch means the action and the character table disagree.
- * @short Orthonormal basis of the alpha-isotypic subspace.
- * @throws std::runtime_error if the orbit's rank is not the one the character
- *         predicts.
+ * @detail For every orbit the projected vectors
+ *         (d_alpha/|G|) sum_r conj(coefficients[r]) U(r) e_x are formed and
+ *         orthonormalized in place; the image of the projector is spanned by
+ *         them, so this is an orthonormal basis of its image on the orbit.  With
+ *         the character as the coefficients that image is the alpha-isotypic
+ *         component; with one row of the irrep matrices it is one row of it,
+ *         which is what halves the block of a two-dimensional irrep.  The work is
+ *         done on the size of the orbit, and the dimension that comes out is
+ *         compared against the trace of the projector, which the coefficients
+ *         fix: a mismatch means the action and the coefficients disagree.
+ * @short Orthonormal basis of the image of one projector.
+ * @throws std::runtime_error if the orbit's rank is not the one the coefficients
+ *         predict.
  */
-SectorVectors isotypic_basis(const std::vector<PhasedPermutation>& actions,
-                             const std::vector<Complex>& characters,
-                             int dim, int column_count, int threads = 0);
+SectorVectors projected_basis(const std::vector<PhasedPermutation>& actions,
+                              const std::vector<Complex>& coefficients,
+                              int dim, int column_count, int threads = 0);
 
 
 

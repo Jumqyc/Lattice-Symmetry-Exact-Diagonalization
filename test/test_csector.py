@@ -120,9 +120,9 @@ def cxx_from(model: Model, action) -> '_edkern.MonomialAction':
     sites, dim = model.size_of_unit_cell, model.physical_dim
     perm = np.tile(np.arange(dim), sites)
     phase = np.ones(sites * dim, dtype=complex)
-    for i, species in enumerate(model.species):
-        if species in action.local:
-            p, q = action.local[species]
+    for i in range(sites):
+        if action.local[i] is not None:
+            p, q = action.local[i]
             perm[i * dim:(i + 1) * dim] = p
             phase[i * dim:(i + 1) * dim] = q
     return _edkern.MonomialAction(action.site.perm.astype(int).tolist(),
@@ -132,21 +132,6 @@ def cxx_from(model: Model, action) -> '_edkern.MonomialAction':
 def cxx_hilbert(model: Model, index: int) -> '_edkern.MonomialAction':
     '''One point-group action of the model, in the kernel's representation.'''
     return cxx_from(model, model.hilbert[index])
-
-
-def cxx_group_actions(model: Model) -> list:
-    '''
-    The whole lattice group, one action per element.
-
-    The symmetrisation is an average over all (translation, point-group) pairs,
-    so the kernel needs every composed element, not the generators.
-    '''
-    out = []
-    for t in model.tr_group:
-        translation = model._translation_perm(t)
-        for index in range(len(model.hilbert)):
-            out.append(cxx_from(model, model.hilbert[index].after_translation(translation)))
-    return out
 
 
 def cxx_action(model: Model, op) -> '_edkern.MonomialAction':
@@ -185,7 +170,7 @@ def sector_of(model: Model, sztot, k: tuple[int, ...]):
     sector = _edkern.sector_subset(orbits, characters)
     identity = _edkern.PhasedPermutation(list(range(sector.orbits)),
                                         [1.0 + 0.0j] * sector.orbits)
-    vectors = _edkern.isotypic_basis([identity], [1.0 + 0.0j], 1, sector.orbits)
+    vectors = _edkern.projected_basis([identity], [1.0 + 0.0j], 1, sector.orbits)
     return basis, sector, characters, vectors
 
 
@@ -232,14 +217,14 @@ def test_sector_blocks(model: Model, sztot, label: str, tol: float = 1e-9,
         if len(ops) == 1:
             identity = _edkern.PhasedPermutation(list(range(sector.orbits)),
                                                 [1.0 + 0.0j] * sector.orbits)
-            pieces = [('A', _edkern.isotypic_basis([identity], [1.0 + 0.0j], 1, sector.orbits))]
+            pieces = [('A', _edkern.projected_basis([identity], [1.0 + 0.0j], 1, sector.orbits))]
         else:
             actions = [_edkern.action_on_orbits(basis, sector, cxx_action(model, op),
                                                 characters) for op in ops]
             pieces = []
             for alpha in little_group.all_irrps():
                 characters_alpha = [little_group.character(alpha, op) for op in ops]
-                vectors = _edkern.isotypic_basis(actions, characters_alpha,
+                vectors = _edkern.projected_basis(actions, characters_alpha,
                                                  little_group.irrep_dim(alpha), sector.orbits)
                 if vectors.vectors() > 0:
                     pieces.append((alpha, vectors))
@@ -302,7 +287,7 @@ def test_thread_exception(verbose: bool = True) -> bool:
     refused = 0
     for threads in (1, 4):
         try:
-            _edkern.isotypic_basis([identity, identity], [1.0 + 0.0j, 1.0 + 0.0j],
+            _edkern.projected_basis([identity, identity], [1.0 + 0.0j, 1.0 + 0.0j],
                                    2, 4, threads)
         except RuntimeError:
             refused += 1
@@ -310,6 +295,54 @@ def test_thread_exception(verbose: bool = True) -> bool:
     if verbose:
         print(f"  {'✓' if ok else 'FAIL'}  worker exception is a Python RuntimeError "
               f"for 1 and 4 threads ({refused}/2)")
+    return ok
+
+
+def test_row_projection(model: Model, sztot, label: str, tol: float = 1e-9,
+                        verbose: bool = True) -> bool:
+    """
+    The row projector halves a two-dimensional irrep's block.
+
+    The isotypic block of a two-dimensional irrep is the direct sum of two
+    identical blocks; projecting onto the first row of the irrep matrices gives
+    one of them.  The test compares the dimensions and the spectra.
+    """
+    basis = cxx_basis(model, sztot)
+    couplings = cxx_couplings(model)
+    translations = [cxx_translation(model, t) for t in model.tr_group]
+    orbits = _edkern.sector_map(basis, translations)
+    k = model.tr_group.all_momenta()[0]
+    characters = [complex(model.tr_group.character(k, t)) for t in model.tr_group]
+    sector = _edkern.sector_subset(orbits, characters)
+    little, _ = model.little_group(k)
+    ops = list(little)
+    actions = [_edkern.action_on_orbits(basis, sector, cxx_action(model, op), characters)
+               for op in ops]
+    checked = 0
+    worst = 0.0
+    halves = True
+    for alpha in little.all_irrps():
+        if little.irrep_dim(alpha) != 2:
+            continue
+        full = _edkern.projected_basis(
+            actions, [complex(little.character(alpha, op)) for op in ops], 2, sector.orbits)
+        row = _edkern.projected_basis(
+            actions, [complex(value) for value in little.irrep_row(alpha)], 2, sector.orbits)
+        halves &= row.vectors() * 2 == full.vectors()
+        full_block = to_scipy(_edkern.sector_block(
+            basis, couplings, sector, characters, full)).toarray()
+        row_block = to_scipy(_edkern.sector_block(
+            basis, couplings, sector, characters, row)).toarray()
+        full_values = np.sort(np.linalg.eigvalsh(full_block))
+        row_values = np.sort(np.linalg.eigvalsh(row_block))
+        doubled = np.sort(np.concatenate([row_values, row_values]))
+        worst = max(worst, float(np.max(np.abs(doubled - full_values))))
+        checked += 1
+    ok = checked > 0 and halves and worst < tol
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  {label} row projection: {checked} doublet "
+              f"irreps, block halves {halves}, doubled row spectrum matches the "
+              f"isotypic block (max deviation {worst:.1e})")
     return ok
 
 
@@ -345,6 +378,7 @@ def main():
         results.append(test_sector_blocks(model, sztot, label))
         results.append(test_lanczos(model, sztot, label))
         if label == '3x3 square, D4':
+            results.append(test_row_projection(model, sztot, label))
             results.append(test_cache_consistency(model, sztot, label))
         print()
     # a real Hamiltonian is symmetric, so H and H^T are the same matrix; this one

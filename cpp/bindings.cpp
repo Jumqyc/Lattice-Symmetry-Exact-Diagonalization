@@ -68,9 +68,12 @@ PYBIND11_MODULE(_ext, m)
         .def_readonly("columns", &ed::SectorVectors::columns)
         .def_readonly("data", &ed::SectorVectors::data)
         .def("vectors", &ed::SectorVectors::vectors);
-    m.def("isotypic_basis", &ed::isotypic_basis,
-          py::call_guard<py::gil_scoped_release>(), py::arg("actions"), py::arg("characters"),
-          py::arg("dim"), py::arg("column_count"), py::arg("threads") = 0, "Adapted basis of one irrep");
+    m.def("projected_basis", &ed::projected_basis,
+          py::call_guard<py::gil_scoped_release>(), py::arg("actions"),
+          py::arg("coefficients"), py::arg("dim"), py::arg("column_count"),
+          py::arg("threads") = 0,
+          "Adapted basis of one irrep, from its character or from one row of its "
+          "matrices");
     py::class_<ed::SectorMap>(m, "SectorMap")
         .def_readonly("representative", &ed::SectorMap::representative,
                       "the packed state of every orbit")

@@ -87,9 +87,9 @@ def local_tables(model: Model, action) -> tuple[list[int], list[complex]]:
     sites, dim = model.size_of_unit_cell, model.physical_dim
     perm = np.tile(np.arange(dim), sites)
     phase = np.ones(sites * dim, dtype=complex)
-    for i, species in enumerate(model.species):
-        if species in action.local:
-            p, q = action.local[species]
+    for i in range(sites):
+        if action.local[i] is not None:
+            p, q = action.local[i]
             perm[i * dim:(i + 1) * dim] = p
             phase[i * dim:(i + 1) * dim] = q
     return perm.tolist(), phase.tolist()
@@ -180,7 +180,7 @@ def test_momentum(model: Model, sztot, label: str, tol: float = 1e-10,
             continue
         identity = _edkern.PhasedPermutation(list(range(sector.orbits)),
                                             [1.0 + 0.0j] * sector.orbits)
-        vectors = _edkern.isotypic_basis([identity], [1.0 + 0.0j], 1, sector.orbits)
+        vectors = _edkern.projected_basis([identity], [1.0 + 0.0j], 1, sector.orbits)
         dense_columns = to_scipy(_edkern.sector_basis(basis, sector, characters, vectors))
         columns = dense_columns.tocsc()
         columns_total += columns.shape[1]

@@ -14,7 +14,6 @@ build from the arrays it is given.
 
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING, Optional
 
 import numpy as np
@@ -99,16 +98,16 @@ def monomial_of(model: 'Model', action) -> '_ext.MonomialAction':
         action: a monomial action, :class:`hilbert_action.MonomialAction`.
     Returns:
         The site permutation, and the local permutation and phase of every
-        site and local state.  A species without a local part gets the identity.
+        site and local state.  A site without a local part gets the identity.
     '''
     require()
     sites, dim = model.size_of_unit_cell, model.physical_dim
     perm = np.tile(np.arange(dim), sites)
     phase = np.ones(sites * dim, dtype=complex)
-    for site, species in enumerate(model.species):
-        if species not in action.local:
+    for site in range(sites):
+        if action.local[site] is None:
             continue
-        local_perm, local_phase = action.local[species]
+        local_perm, local_phase = action.local[site]
         perm[site * dim:(site + 1) * dim] = local_perm
         phase[site * dim:(site + 1) * dim] = local_phase
     return _ext.MonomialAction(action.site.perm.astype(int).tolist(),
@@ -175,14 +174,17 @@ def _compose(first, second, count: int) -> '_ext.PhasedPermutation':
     return _ext.PhasedPermutation(act, phase)
 
 
-def _isotypic(actions: list, characters: list, flip, parity, dim: int, count: int,
-              threads: int):
+def _projected(actions: list, coefficients: list, flip, parity, dim: int, count: int,
+               threads: int):
     '''
     The adapted vectors of one sector, with the spin flip folded in when asked.
 
     Args:
         actions: the little-group actions on the orbit labels.
-        characters: their characters in the irrep.
+        coefficients: the projector's coefficients, one per action: the irrep's
+            character for the isotypic projector, or the first row of its
+            matrices for the projector onto one row (which halves the block of a
+            two-dimensional irrep).
         flip: the spin flip acting on the labels, or None.
         parity: the eigenvalue of the spin flip, or None.
         dim: dimension of the irrep.
@@ -191,13 +193,13 @@ def _isotypic(actions: list, characters: list, flip, parity, dim: int, count: in
         The orthonormal adapted vectors, one entry per orbit.
     '''
     if parity is None:
-        return _ext.isotypic_basis(actions, characters, dim, count, threads)
+        return _ext.projected_basis(actions, coefficients, dim, count, threads)
     # the spin flip commutes with the whole group, so the resolution is the product
-    # irrep of G_k x Z_2: the elements are (r, 0) and (r, 1), and the characters are
-    # chi_alpha(r) and s chi_alpha(r)
+    # irrep of G_k x Z_2: the elements are (r, 0) and (r, 1), and the coefficients
+    # are c(r) and s c(r)
     both = list(actions) + [_compose(action, flip, count) for action in actions]
-    both_characters = list(characters) + [value * parity for value in characters]
-    return _ext.isotypic_basis(both, both_characters, dim, count, threads)
+    both_coefficients = list(coefficients) + [value * parity for value in coefficients]
+    return _ext.projected_basis(both, both_coefficients, dim, count, threads)
 
 
 def _setup(model: 'Model', sztot: Optional[int], spin_flip: bool) -> tuple:
@@ -253,7 +255,8 @@ def _momentum_setup(model: 'Model', basis, orbits, spec, spin) -> tuple:
 
 
 def sector_pieces(model: 'Model', basis, orbits, spin, spin_flip: bool,
-                  sztot: Optional[int] = None):
+                  sztot: Optional[int] = None, only: Optional[set] = None,
+                  rows: bool = False):
     '''
     One sector at a time, from the sector and its translation character.
 
@@ -264,6 +267,10 @@ def sector_pieces(model: 'Model', basis, orbits, spin, spin_flip: bool,
         spin: the spin flip as a kernel action, or None.
         spin_flip: whether the spin flip is resolved.
         sztot: total charge, or None for the whole space.
+        only: the sector keys to build, or None for every sector.
+        rows: project onto the first row of a two-dimensional irrep instead of
+            onto its whole isotypic component; the one-dimensional irreps are
+            unaffected, and the blocks of the two-dimensional ones halve.
     Yields:
         ``(spec, sector, characters, vectors)``: the sector together with its
         translation character, the orbit labels it lives on and its adapted
@@ -271,22 +278,26 @@ def sector_pieces(model: 'Model', basis, orbits, spin, spin_flip: bool,
     '''
     setup = {}
     for spec in model.sector_specs(sztot, spin_flip):
+        if only is not None and spec.key not in only:
+            continue
         k = spec.key[0]
         if k not in setup:
             setup[k] = _momentum_setup(model, basis, orbits, spec, spin)
         sector, characters, actions, flip = setup[k]
         if sector.orbits == 0:
             continue
-        vectors = _isotypic(actions, [complex(value) for value in spec.little_characters],
-                            flip, spec.key[2], spec.little_dim,
-                            sector.orbits, 0)
+        coefficients = spec.little_row if rows else spec.little_characters
+        vectors = _projected(actions, [complex(value) for value in coefficients],
+                             flip, spec.key[2], spec.little_dim,
+                             sector.orbits, 0)
         if vectors.vectors() == 0:
             continue
         yield spec, sector, characters, vectors
 
 
 def spectra(model: 'Model', count: int = 5, sztot: Optional[int] = None,
-            spin_flip: bool = False, cache: bool = True) -> dict:
+            spin_flip: bool = False, cache: bool = True,
+            only: Optional[set] = None) -> dict:
     '''
     The lowest levels of every sector.
 
@@ -294,7 +305,10 @@ def spectra(model: 'Model', count: int = 5, sztot: Optional[int] = None,
     written down and applied to vectors step by step.  The first is what a lattice
     that fits should do -- the term applications are paid once, and the block is
     small -- and the second is what a lattice that does not fit has to do, at the
-    price of |G_k| times the term applications per step of the recurrence.
+    price of |G_k| times the term applications per step of the recurrence.  The
+    adapted vectors are the row projection of a two-dimensional little-group
+    irrep, so the internal block is half the isotypic one; the levels are repeated
+    to the isotypic multiplicity before they are returned.
 
     Args:
         model: the model.
@@ -303,6 +317,7 @@ def spectra(model: 'Model', count: int = 5, sztot: Optional[int] = None,
         spin_flip: if True, resolve the spin-flip parity as well.
         cache: build the sector's block once, or apply the same operator
             matrix-free; the levels are those of the same operator either way.
+        only: the sector keys to solve, or None for every sector.
     Returns:
         A dict keyed by ``(k, alpha, s)`` of the eigenvalues, ascending.
     '''
@@ -310,13 +325,19 @@ def spectra(model: 'Model', count: int = 5, sztot: Optional[int] = None,
     basis, terms, orbits, spin = _setup(model, sztot, spin_flip)
     out = {}
     for spec, sector, characters, vectors in sector_pieces(model, basis, orbits, spin,
-                                                           spin_flip, sztot):
-        asked = min(count, vectors.vectors())
+                                                           spin_flip, sztot, only, rows=True):
+        # the row projection gives one copy of every level; the isotypic block the
+        # caller used to get is the direct sum of little_dim identical copies, so
+        # the levels are repeated to keep the returned list the same
+        copies = spec.little_dim
+        total = min(count, vectors.vectors() * copies)
+        asked = min(-(-total // copies), vectors.vectors())
         # a degenerate level needs one vector per copy, and the copies are resolved
         # one cycle at a time, so the budget grows with the request
         budget = max(200, 40 * asked)
-        out[spec.key] = np.asarray(_ext.lowest_eigenvalues_sector(
+        values = np.asarray(_ext.lowest_eigenvalues_sector(
             basis, terms, sector, characters, vectors, cache, asked, budget, 1e-10, 0))
+        out[spec.key] = np.repeat(values, copies)[:total]
     return out
 
 
