@@ -268,6 +268,58 @@ def test_little_groups(verbose: bool = True) -> bool:
     return ok
 
 
+def test_projective_tables(verbose: bool = True) -> bool:
+    """
+    Projective character tables from the central extension.
+
+    A trivial cocycle has to give the ordinary table; the nontrivial one of
+    C2 with omega(g, g) = -1 has to give the two one-dimensional projective
+    irreps chi(g) = +-i; and a cocycle on C4 has to give a table that obeys the
+    twisted orthogonality relations with sum d^2 = |G|.  An array that is not a
+    cocycle is refused.
+    """
+    c2 = FiniteGroup(np.array([[0, 1], [1, 0]]))
+    ordinary = c2.character_table()
+    trivial = c2.projective_character_table(np.zeros((2, 2), dtype=int), 2)
+    same = (len(trivial) == len(ordinary)
+            and all(any(np.allclose(row, other) for other in ordinary.values())
+                    for row in trivial.values()))
+    twisted = c2.projective_character_table(np.array([[0, 0], [0, 1]]), 2)
+    imaginary = sorted(complex(row[1]).imag for row in twisted.values())
+    doubled = (len(twisted) == 2
+               and np.allclose(imaginary, [-1.0, 1.0])
+               and all(abs(complex(row[0]) - 1.0) < 1e-9 for row in twisted.values()))
+
+    c4 = FiniteGroup(np.array([[0, 1, 2, 3], [1, 2, 3, 0],
+                               [2, 3, 0, 1], [3, 0, 1, 2]]))
+    exponents = np.outer(np.arange(4), np.arange(4)) % 4
+    table = c4.projective_character_table(exponents, 4)
+    dimensions = [int(round(float(np.real(row[0])))) for row in table.values()]
+    squared = sum(d * d for d in dimensions) == c4.order
+    rows = list(table.values())
+    gram = np.array([[np.sum(np.asarray(a) * np.conj(np.asarray(b))) for b in rows]
+                     for a in rows])
+    orthogonal = np.allclose(gram, c4.order * np.eye(len(rows)), atol=1e-8)
+
+    c3 = FiniteGroup(np.array([[0, 1, 2], [1, 2, 0], [2, 0, 1]]))
+    bad = np.zeros((3, 3), dtype=int)
+    bad[1, 1] = 1
+    bad[2, 1] = 1
+    refused = False
+    try:
+        c3.projective_character_table(bad, 2)
+    except ValueError:
+        refused = True
+
+    ok = same and doubled and squared and orthogonal and refused
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  projective tables: trivial cocycle gives the "
+              f"ordinary table {same}, the C2 twist gives chi(g) = +-i {doubled}, the C4 "
+              f"table is orthogonal {orthogonal} with sum d^2 = |G| {squared}, a "
+              f"non-cocycle is refused {refused}")
+    return ok
+
+
 def test_validation(verbose: bool = True) -> bool:
     '''Arrays that are not group tables, and sets that are not subgroups, are refused.'''
     failures = []
@@ -328,6 +380,7 @@ def main():
         'subgroup': test_subgroup(),
         'little groups': test_little_groups(),
         'validation': test_validation(),
+        'projective tables': test_projective_tables(),
         'trivial group': test_trivial(),
     }
     failed = [name for name, ok in results.items() if not ok]

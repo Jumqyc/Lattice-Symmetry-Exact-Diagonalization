@@ -130,7 +130,7 @@ package is imported from the checkout.
 
 Each file is a standalone script, not a pytest module: the checks take a model as
 an argument, so pytest would collect them as broken tests.  The seven scripts
-together run 95 checks.  Run them from the repository root:
+together run 96 checks.  Run them from the repository root:
 
 ```sh
 .venv/bin/python test/test_group.py          # the group core against independent formulas

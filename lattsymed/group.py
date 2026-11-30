@@ -492,6 +492,96 @@ class FiniteGroup:
             table[str(index)] = per_element
         return table
 
+    def projective_character_table(self, exponents: np.ndarray,
+                                   order: int) -> dict[str, np.ndarray]:
+        '''
+        The character table of the projective representations with a 2-cocycle.
+
+        The cocycle is ``omega(g, h) = exp(2 pi i exponents[g, h] / order)``, and
+        the projective characters are the characters of the representations that
+        obey ``D(g) D(h) = omega(g, h) D(g h)`` -- in one dimension
+        ``chi(g) chi(h) = omega(g, h) chi(g h)``, in general the twisted
+        orthogonality relations.
+
+        The table is computed from the central extension ``Z_order x_omega G``:
+        its elements are ``(g, m)`` with
+        ``(g, m)(h, n) = (g h, m + n + exponents[g, h])``, the irreps whose
+        central element acts as ``exp(2 pi i / order)`` are the projective ones,
+        and their characters restricted to ``(g, 0)`` are the projective
+        characters.  The extension is an ordinary finite group, so its table is
+        the numeric one.
+
+        The exponents are reduced to the exact order of the subgroup the cocycle
+        generates; a trivial cocycle gives the ordinary table.
+
+        Args:
+            exponents: ``(n, n)`` integer array; entry ``[g, h]`` is the exponent
+                of the cocycle, modulo *order*.
+            order: the modulus the exponents are given in; it has to be a
+                multiple of the order of the cocycle's values.
+        Returns:
+            Canonical label -> the projective character of every element.
+        Raises:
+            ValueError: if the shape is wrong, or if the exponents do not
+                satisfy the cocycle condition
+                ``omega(g, h) omega(gh, k) = omega(h, k) omega(g, hk)``.
+            RuntimeError: if the extension does not produce the projective table
+                (which cannot happen for a valid cocycle).
+        '''
+        from math import gcd
+
+        count = self._order
+        exponents = np.asarray(exponents, dtype=int) % order
+        if exponents.shape != (count, count):
+            raise ValueError(f"the cocycle has to be indexed by the group's elements: "
+                             f"expected shape {(count, count)}, got {exponents.shape}")
+        # the exact order of the subgroup the cocycle generates
+        divisor = order
+        for value in exponents.ravel():
+            divisor = gcd(divisor, int(value))
+        exact = order // divisor
+        if exact == 1:
+            return self.character_table()
+        exponents = (exponents // divisor) % exact
+        # the cocycle condition, in the exponents mod exact
+        for first in range(count):
+            for second in range(count):
+                product = self.multiply(first, second)
+                for third in range(count):
+                    left = (exponents[first, second]
+                            + exponents[product, third]) % exact
+                    right = (exponents[second, third]
+                             + exponents[first, self.multiply(second, third)]) % exact
+                    if left != right:
+                        raise ValueError(
+                            f"the exponents are not a cocycle: at ({first}, {second}, "
+                            f"{third}) the two sides differ")
+
+        elements = [(element, phase) for element in range(count) for phase in range(exact)]
+
+        def multiply(first, second):
+            return (self.multiply(first[0], second[0]),
+                    (first[1] + second[1] + int(exponents[first[0], second[0]])) % exact)
+
+        extension, _ = group_from_elements(elements, multiply, lambda element: element)
+        table = extension.character_table()
+        central = self._identity * exact + 1
+        generator = np.exp(2j * np.pi / exact)
+        rows: list[tuple[int, np.ndarray]] = []
+        for characters in table.values():
+            dimension = int(round(float(np.real(characters[extension.identity]))))
+            if abs(complex(characters[central]) - dimension * generator) > 1e-6:
+                continue
+            rows.append((dimension, np.array([characters[element * exact]
+                                              for element in range(count)], dtype=complex)))
+        if sum(dimension * dimension for dimension, _ in rows) != count:
+            raise RuntimeError("the central extension did not give the projective table: "
+                               "the cocycle's exact order is not the one of its values")
+        rows.sort(key=lambda item: (item[0],
+                                    tuple(np.round(np.real(item[1]), 6)),
+                                    tuple(np.round(np.imag(item[1]), 6))))
+        return {str(index): row for index, (_, row) in enumerate(rows)}
+
     # ── subgroups ───────────────────────────────────────────────────────────
 
     def right_coset_representatives(self, elements: Sequence[int]) -> list[int]:
