@@ -143,11 +143,14 @@ class Model:
                 only there to make the key unique.
             point_group: the point group of the lattice; a trivial group when
                 None.  A group is a :class:`PointGroup`, or a list of its
-                two-dimensional rotation matrices, which is wrapped through
-                :func:`lattsymed.geometry.twod.group_of`.  Only symmorphic
-                operations are supported: a glide or a screw has a fractional
-                translation, and its little-group representation is projective,
-                which this decomposition does not implement yet.
+                elements: 2x2 rotation matrices, or affine actions (a rotation
+                plus a fractional translation) for a non-symmorphic group.  An
+                affine list gives one representative per coset of the supercell
+                translations -- the quotient is the point group, and the
+                fractional translations are its section.  The decomposition
+                handles the sectors whose projective little group has a trivial
+                cocycle; a sector with a nontrivial one raises until the
+                projective path is implemented.
             orbital_mixing: per species, the local action of a rotation on that
                 species' orbitals, as a function ``rotation -> (d, d) unitary``.
                 The matrix has to be monomial -- one non-zero per column -- so
@@ -176,8 +179,21 @@ class Model:
             raise ValueError(
                 f"This model supports two-dimensional lattices; got {self.spatial_dim} "
                 "lattice directions.  The point-group tables live in lattsymed.geometry.twod.")
-        self.point_group = self._as_point_group(point_group)
+        self.point_group, translations = self._as_point_group(point_group)
         operations = list(self.point_group)
+        # the fractional translation of every affine element, reduced modulo the
+        # unit-cell lattice (a space-group element is a coset of the translations);
+        # zero for a symmorphic group
+        if translations is None:
+            self.point_translations = np.zeros((len(operations), self.spatial_dim))
+        else:
+            if translations.shape != (len(operations), self.spatial_dim):
+                raise ValueError(f"the affine elements give {translations.shape[0]} "
+                                 f"translations for {len(operations)} operations")
+            fraction = translations @ np.linalg.inv(self.lattice.cell_vectors)
+            self.point_translations = (fraction - np.floor(fraction + 1e-9)) \
+                @ self.lattice.cell_vectors
+        self._check_section()
 
         # ── translation group and its elementary site permutations ──────
         self.tr_group = TranslationGroup(tuple(int(n) for n in self.lattice.Nvec),
@@ -210,8 +226,9 @@ class Model:
                           (tuple(item[0]), tuple(np.round(item[1], 8)))
                           for item in local))
 
-        for op in operations:
-            action = AffineAction.from_matrix(op, self.spatial_dim)
+        for position, op in enumerate(operations):
+            action = AffineAction(np.asarray(op, dtype=float),
+                                  self.point_translations[position])
             perm = from_lattice_action(action, self.lattice)   # rejects non-symmetries
             # the orbital action is given per species; the site's species picks it
             by_species = {sp: self._canonical_local(extract_monomial(mixing(action.rotation)))
@@ -243,7 +260,7 @@ class Model:
             self.point_group.group,
             [self.hilbert[self._representative[element]]
              for element in range(self.point_group.group.order)],
-            what="the point-group action")
+            what="the point-group action", site_shift=self._section_shift)
         #: the point group extended by the spin flip, built on first use
         self._extended: Optional[tuple[FiniteGroup, list[MonomialAction]]] = None
         #: little groups and cosets, by momentum label; they do not depend on the
@@ -289,22 +306,47 @@ class Model:
     # ── group action ───────────────────────────────────────────────────────
 
     @staticmethod
-    def _as_point_group(point_group) -> PointGroup:
-        '''Normalise the point-group argument to a :class:`PointGroup`.'''
+    def _as_point_group(point_group) -> tuple[PointGroup, Optional[NDArray[np.float64]]]:
+        '''
+        Normalise the point-group argument to its quotient group.
+
+        A list of affine elements is a space group: two elements that differ by a
+        supercell translation are the same element of the quotient, which is the
+        point group, and the list has to give one representative per coset.  The
+        fractional translations are returned beside the quotient; a symmorphic
+        group has none.
+
+        Args:
+            point_group: a :class:`PointGroup`, or a list of operations -- 2x2
+                rotation matrices, or affine actions with a fractional
+                translation.
+        Returns:
+            ``(group, translations)``: the quotient group, and for an affine list
+            the translation of every element in the group's element order (or
+            ``None``).
+        Raises:
+            TypeError: if the list mixes the two forms, or the argument is
+                neither form.
+            ValueError: if the operations do not form a group, if a rotation is
+                repeated, or if an operation is not a 2x2 matrix.
+        '''
         if point_group is None:
-            return TrivialGroup()
+            return TrivialGroup(), None
         if isinstance(point_group, (list, tuple)):
-            if any(isinstance(op, AffineAction) for op in point_group):
-                raise ValueError(
-                    "non-symmorphic operations (a rotation plus a fractional translation) "
-                    "are not supported by the symmetry-resolved decomposition: their "
-                    "little-group representations are projective.  Pass the rotation "
-                    "matrices only; an affine action is a geometry-layer object.")
-            point_group = _twod.group_of(list(point_group))
+            elements = list(point_group)
+            if any(isinstance(op, AffineAction) for op in elements):
+                if not all(isinstance(op, AffineAction) for op in elements):
+                    raise TypeError("a space group is given as affine elements or as "
+                                    "rotations, not as a mixture of the two")
+                rotations = [np.asarray(op.rotation, dtype=float) for op in elements]
+                translations = np.array([np.asarray(op.translation, dtype=float)
+                                         for op in elements], dtype=float)
+                return _twod.group_of(rotations), translations
+            point_group = _twod.group_of(elements)
         if not isinstance(point_group, PointGroup):
             raise TypeError(
-                "point_group must be a PointGroup or a list of two-dimensional rotation "
-                "matrices.")
+                "point_group must be a PointGroup, or a list of two-dimensional "
+                "rotations or affine elements.")
         operations = list(point_group)
         if not operations:
             raise ValueError("the point group must contain at least the identity.")
@@ -314,10 +356,37 @@ class Model:
             except (TypeError, ValueError):
                 shape = None
             if shape != (2, 2):
-                raise ValueError(
-                    "every point-group operation must be a 2x2 rotation matrix; affine "
-                    "(non-symmorphic) actions are not supported by the decomposition.")
-        return point_group
+                raise ValueError("every point-group operation must be a 2x2 matrix.")
+        return point_group, None
+
+    def _check_section(self) -> None:
+        '''
+        Check that the affine translations are a section of the quotient group.
+
+        The quotient group is the point group: the product of two affine
+        elements has the rotation the table gives, and the difference between its
+        translation and the translation of the product element has to be a
+        translation of the lattice, which the momentum group contains.
+
+        Raises:
+            ValueError: if the translations of a product are not a lattice
+                translation away from the translation of the product element.
+        '''
+        group = self.point_group.group
+        operations = list(self.point_group)
+        inverse = np.linalg.inv(self.lattice.cell_vectors)
+        for first in range(group.order):
+            for second in range(group.order):
+                delta = (self.point_translations[first]
+                         + operations[first] @ self.point_translations[second]
+                         - self.point_translations[group.multiply(first, second)])
+                fraction = delta @ inverse
+                if not np.allclose(fraction, np.rint(fraction), atol=1e-8):
+                    raise ValueError(
+                        f"the affine elements do not form a group over the point group: "
+                        f"the translations of the product of elements {first} and "
+                        f"{second} differ by {delta.round(6).tolist()}, which is not a "
+                        f"lattice translation")
 
     def _identity_local(self, local) -> bool:
         '''Whether a local action is the identity; ``None`` means the identity.'''
@@ -357,8 +426,50 @@ class Model:
             phase[source] = phase_first[middle] * phase_second[source]
         return self._canonical_local((perm, phase))
 
+    def _section_shift(self, first: int, second: int, target: int) -> Optional[Permutation]:
+        '''
+        The lattice translation that closes the affine product of two elements.
+
+        The product of two affine elements has the rotation of the product
+        element and a translation that differs from the product element's by a
+        lattice translation ``delta``; on the torus that translation is the site
+        permutation returned here.  It is ``None`` for a symmorphic group.
+
+        Args:
+            first: the element acting second.
+            second: the element acting first.
+            target: the element the group table gives for the product.
+        Returns:
+            The site permutation of ``delta``, or ``None``.
+        '''
+        if not np.any(self.point_translations):
+            return None
+        operations = list(self.point_group)
+        delta = (self.point_translations[first]
+                 + operations[first] @ self.point_translations[second]
+                 - self.point_translations[target])
+        cell = np.rint(delta @ np.linalg.inv(self.lattice.cell_vectors)).astype(int)
+        return self._translation_perm(tuple(int(value) % int(size)
+                                            for value, size in zip(cell, self.lattice.Nvec)))
+
+    def _extended_section_shift(self, first: int, second: int,
+                                target: int) -> Optional[Permutation]:
+        '''
+        The section shift of the extended group, read from its parent elements.
+
+        Args:
+            first: the element acting second.
+            second: the element acting first.
+            target: the element the extended table gives for the product.
+        Returns:
+            The site permutation of the lattice translation, or ``None``.
+        '''
+        order = self.point_group.group.order
+        return self._section_shift(first % order, second % order, target % order)
+
     def _check_actions(self, group: FiniteGroup, actions: list[MonomialAction],
-                       what: str = 'the group action') -> None:
+                       what: str = 'the group action',
+                       site_shift=None) -> None:
         '''
         Check that monomial actions are a representation of *group*.
 
@@ -384,8 +495,13 @@ class Model:
         for first in range(group.order):
             for second in range(group.order):
                 target = group.multiply(first, second)
+                expected = actions[target].site
+                if site_shift is not None:
+                    shift = site_shift(first, second, target)
+                    if shift is not None:
+                        expected = shift * expected
                 composed = actions[first].site * actions[second].site
-                if not np.array_equal(composed.perm, actions[target].site.perm):
+                if not np.array_equal(composed.perm, expected.perm):
                     raise ValueError(
                         f"{what} is not a representation: the site permutation of "
                         f"U[{first}] U[{second}] is not U[{target}]")
@@ -584,6 +700,47 @@ class Model:
         self._little_cache[key] = result
         return result
 
+    def _little_cocycle(self, little: Subgroup, k: tuple[int, ...]
+                        ) -> tuple[NDArray[np.int64], int]:
+        '''
+        The 2-cocycle of the little group at *k* induced by the affine translations.
+
+        The quotient group is the point group; the affine element of a quotient
+        element is its rotation plus a fractional translation.  The product of
+        two affine elements has the translation ``t_g + R_g t_h``, which differs
+        from the translation ``t_{gh}`` of the product element by a lattice
+        translation ``delta``.  The momentum character of that lattice
+        translation is the cocycle
+        ``omega(g, h) = chi_k(delta)`` of the projective representation of the
+        little group.
+
+        Args:
+            little: the little group at *k*, with the parent element of every
+                member.
+            k: the momentum label.
+        Returns:
+            ``(exponents, modulus)``: the integer exponents of the cocycle,
+            ``omega(g, h) = exp(2 pi i exponents[i, j] / modulus)``, and the
+            modulus.
+        '''
+        group = self.point_group.group
+        operations = list(self.point_group)
+        elements = [int(element) for element in little.embedding]
+        modulus = int(np.lcm.reduce(self.lattice.Nvec))
+        inverse = np.linalg.inv(self.lattice.cell_vectors)
+        exponents = np.zeros((len(elements), len(elements)), dtype=int)
+        for first, member in enumerate(elements):
+            for second, other in enumerate(elements):
+                delta = (self.point_translations[member]
+                         + operations[member] @ self.point_translations[other]
+                         - self.point_translations[group.multiply(member, other)])
+                cell = np.rint(delta @ inverse).astype(int)
+                exponent = sum(int(k[axis]) * int(cell[axis])
+                               * (modulus // int(self.lattice.Nvec[axis]))
+                               for axis in range(self.spatial_dim))
+                exponents[first, second] = exponent % modulus
+        return exponents, modulus
+
     def _spin_flip_action(self) -> MonomialAction:
         '''
         The spin flip on the computational basis: ``σ_i -> d-1-σ_i`` on every site.
@@ -778,6 +935,14 @@ class Model:
             if one_per_star and tuple(k) != tuple(min(_star(self, k))):
                 continue                      # one momentum per star
             little, cosets = self.little_group(k)
+            if np.any(self.point_translations):
+                exponents, modulus = self._little_cocycle(little, k)
+                if np.any(exponents):
+                    raise NotImplementedError(
+                        f"the little group at k = {tuple(k)} has a projective "
+                        f"representation: the non-symmorphic operation gives the "
+                        f"nontrivial cocycle {exponents.tolist()} modulo {modulus}, "
+                        f"and the projective path is not implemented yet")
             translations = np.array(
                 [self.tr_group.character(k, t) for t in self.tr_group], dtype=complex)
             for alpha in little.all_irrps():
@@ -980,7 +1145,8 @@ class Model:
         # the commutation of F with every point-group element
         group, actions = self._extended_actions()
         self._check_actions(group, actions,
-                            what="the spin flip together with the point-group action")
+                            what="the spin flip together with the point-group action",
+                            site_shift=self._extended_section_shift)
 
     def _check_spin_flip_sector(self, sztot, spin_flip: bool) -> None:
         '''

@@ -32,6 +32,11 @@ What is checked:
    scope, the Hermiticity, and a spin flip that does not commute with the
    orbitals are refused when they should be.
 
+7. **Space groups.**  A glide, given as affine elements, is a symmetry of a cell
+   with two sites; the sectors whose little group has a trivial cocycle are
+   decomposed and match the direct spectrum, and a sector with a nontrivial
+   projective cocycle is refused until the projective path is implemented.
+
 Everything is checked for the Heisenberg model, which commutes with all of these
 operations.
 '''
@@ -397,10 +402,10 @@ def test_multi_site_cells(verbose: bool = True) -> bool:
               f"the sublattice exchange is refused")
 
     # (iii) a glide: reflection in x followed by half a cell along y.  The
-    # geometry layer can express it and its square is the translation by one
-    # cell; the symmetry-resolved decomposition does not support non-symmorphic
-    # elements (their little-group representations are projective), so Model
-    # rejects the affine list explicitly.
+    # geometry layer expresses it and its square is the translation by one cell;
+    # the model takes the affine list as a space group, and the decomposition
+    # handles the sectors whose little-group cocycle is trivial (the others are
+    # refused, which test_affine_space_group checks).
     glide = AffineAction(np.array([[-1., 0.], [0., 1.]]), np.array([0., 0.5]))
     square = glide @ glide
     is_translation = bool(np.allclose(square.rotation, np.eye(2))
@@ -411,19 +416,17 @@ def test_multi_site_cells(verbose: bool = True) -> bool:
     permutation = from_lattice_action(glide, lattice)
     accepted = np.array_equal((permutation * permutation).perm,
                               np.arange(lattice.size_of_unit_cell))
-    rejected = False
-    try:
-        Model(2, [(np.array([1., 0.]), 4), (np.array([0., 1.]), 1)], cell,
-              point_group=[np.eye(2), glide])
-    except ValueError:
-        rejected = True
-    ok &= is_translation and accepted and rejected
+    affine_identity = AffineAction.from_matrix(np.eye(2), 2)
+    affine_model = Model(2, [(np.array([1., 0.]), 4), (np.array([0., 1.]), 1)], cell,
+                         point_group=[affine_identity, glide])
+    accepted_by_model = len(affine_model.actions) == 2
+    ok &= is_translation and accepted and accepted_by_model
     if verbose:
-        print(f"  {'✓' if is_translation and accepted and rejected else 'FAIL'}  glide on "
-              f"a two-site cell: glide^2 is the translation "
+        print(f"  {'✓' if is_translation and accepted and accepted_by_model else 'FAIL'}  "
+              f"glide on a two-site cell: glide^2 is the translation "
               f"{square.translation.tolist()} {is_translation}, the geometry action is "
-              f"a permutation with square one {accepted}, and Model rejects the "
-              f"non-symmorphic list {rejected}")
+              f"a permutation with square one {accepted}, and the model accepts the "
+              f"affine list {accepted_by_model}")
 
     # (iv) moving the origin has to move the site lookup with the coordinates: the
     # identity must still act as the identity afterwards, or every operation is
@@ -581,6 +584,55 @@ def test_star_replication(verbose: bool = True) -> bool:
 # main
 # ══════════════════════════════════════════════════════════════════════════════
 
+def test_affine_space_group(verbose: bool = True) -> bool:
+    """
+    A space group given by affine elements: a glide on a two-site cell.
+
+    The glide maps the two sites of the cell onto each other (and the second
+    onto the first translated by one cell), so it is a symmetry of a cell with
+    two sites but not of a monatomic lattice.  On a torus one cell tall the
+    square of the glide is a supercell translation, the cocycle of every little
+    group is trivial, and the decomposition reproduces the direct spectrum.  On
+    a torus two cells tall the glide squares to a lattice translation and the
+    little group at ``k_y = N_y / 2`` has the cocycle ``omega(g, g) = -1``; that
+    sector is refused until the projective path is implemented.
+    """
+    a1 = np.array([1., 0.])
+    a2 = np.array([0., 1.])
+    cell = {('C', 0): np.array([0., 0.]), ('C', 1): np.array([0., 0.5])}
+    glide = AffineAction(np.array([[-1., 0.], [0., 1.]]), np.array([0., 0.5]))
+    identity = AffineAction.from_matrix(np.eye(2), 2)
+    up = np.array([[0., 0.], [1., 0.]])
+    down = up.T
+    model = Model(2, [(a1, 4), (a2, 1)], cell, point_group=[identity, glide])
+    model.add_coupling(Coupling(2, (0, 1), (up, down), (down, up)))
+    direct = np.sort(reference.spectrum(reference.hamiltonian(model, 4)))
+    sectors = model.build_sectors(sztot=4)
+    values = np.sort(np.concatenate(
+        [np.linalg.eigvalsh(sector.hamiltonian.toarray()) for sector in sectors.values()]))
+    spectrum = (len(values) == len(direct)
+                and np.max(np.abs(values - direct)) < 1e-9)
+    little, _ = model.little_group((0, 0))
+    trivial = not np.any(model._little_cocycle(little, (0, 0))[0])
+
+    tall = Model(2, [(a1, 4), (a2, 2)], cell, point_group=[identity, glide])
+    little, _ = tall.little_group((0, 1))
+    exponents, _ = tall._little_cocycle(little, (0, 1))
+    projective = bool(np.any(exponents))
+    refused = False
+    try:
+        list(tall.sector_specs())
+    except NotImplementedError:
+        refused = True
+    ok = spectrum and trivial and projective and refused
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  affine space group: glide on a two-site cell, "
+              f"one-cell torus blocks reproduce the direct spectrum {spectrum}, the "
+              f"cocycle is trivial there {trivial}, and the two-cell torus has a "
+              f"projective little group refused {refused}")
+    return ok
+
+
 def test_symmetry_guards(verbose: bool = True) -> bool:
     """
     The guards around spin_flip and the two-dimensional scope.
@@ -669,7 +721,8 @@ def main():
                      ('star replication', test_star_replication),
                      ('multi-site cells', test_multi_site_cells),
                      ('orbital mixing', test_orbital_mixing),
-                     ('symmetry guards', test_symmetry_guards)]:
+                     ('symmetry guards', test_symmetry_guards),
+                     ('affine space group', test_affine_space_group)]:
         print(f'── {name} ──')
         results[name] = fn()
         print()

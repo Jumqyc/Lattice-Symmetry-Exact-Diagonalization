@@ -42,10 +42,12 @@ tests, where they are the oracle the sparse results are compared against.
 | `demo.ipynb` | a tour of the lattice layer |
 
 `Model` works in two dimensions only: the point groups are the finite subgroups
-of O(2) built by `geometry.twod`.  The geometry layer can describe an affine
-(space-group) operation -- a glide or a screw -- but the symmetry-resolved
-decomposition assumes symmorphic operations, so `Model` rejects a non-symmorphic
-action at construction.
+of O(2) built by `geometry.twod`.  A space group may be given as affine elements
+-- a rotation plus a fractional translation, which is what a glide or a screw
+is -- and the model builds its quotient by the supercell translations; the
+sectors whose little group has a nontrivial projective cocycle are refused until
+the projective path is implemented, and the ones whose cocycle is trivial are
+decomposed as usual.
 
 The kernel numbers states with an `int` and packs an orbit's translation into one
 byte of the same word: a basis past `2^31` states, a lattice with more than 256
@@ -130,7 +132,7 @@ package is imported from the checkout.
 
 Each file is a standalone script, not a pytest module: the checks take a model as
 an argument, so pytest would collect them as broken tests.  The seven scripts
-together run 96 checks.  Run them from the repository root:
+together run 97 checks.  Run them from the repository root:
 
 ```sh
 .venv/bin/python test/test_group.py          # the group core against independent formulas

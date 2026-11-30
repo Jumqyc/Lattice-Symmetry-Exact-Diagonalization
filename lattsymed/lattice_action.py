@@ -292,10 +292,10 @@ class AffineAction:
 
     ``translation`` is the fractional part of the operation.  It vanishes for
     every element of a symmorphic space group; it is what makes a glide plane
-    or a screw axis expressible in the geometry layer, since such an operation is
-    a rotation plus a non-lattice translation.  The symmetry-resolved
-    decomposition is for symmorphic operations: Model rejects a non-symmorphic
-    point group explicitly.
+    or a screw axis expressible, since such an operation is a rotation plus a
+    non-lattice translation.  ``Model`` accepts a list of affine elements as a
+    space group; the sectors whose little group has a nontrivial projective
+    cocycle are refused until the projective path is implemented.
 
     Attributes:
         rotation: ``(d, d)`` orthogonal matrix.
