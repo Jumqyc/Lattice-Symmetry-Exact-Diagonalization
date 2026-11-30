@@ -1,3 +1,9 @@
+'''
+The two-dimensional point groups: rotations and reflections by angle, the named
+cyclic and dihedral groups built from them, and the group a list of operations
+turns out to be.
+'''
+
 import numpy as np
 
 from ..group import FiniteGroup

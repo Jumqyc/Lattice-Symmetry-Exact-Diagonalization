@@ -9,9 +9,9 @@ For a momentum *label* k (an integer tuple) with little group G_k, the irrep
     χ_{k,α}(t, r) = Σ_{γ ∈ G_pt / G_k} χ_k(γ t) · χ̃_α(γ r γ^{-1}),
 
 where χ̃_α is χ_α on G_k and zero outside, and γ runs over a transversal of
-G_k in G_pt (``Model.little_group`` returns representatives of the right
-cosets).  Only one momentum per star is induced, because k and r k give
-equivalent representations.
+G_k in G_pt (``Model.little_group`` returns the parent element of one
+representative of each right coset).  Only one momentum per star is induced,
+because k and r k give equivalent representations.
 
 The test verifies, for every lattice and point group in CASES,
 

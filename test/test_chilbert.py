@@ -12,6 +12,10 @@ Each of the three is checked against something it cannot influence:
   columns, an eigenvalue of every translation, and as many columns as the charge
   sector has states.
 
+Also checked: charge assignments with all-positive and all-negative charges, the
+counting index against the bit vector, and the refusal of a basis past the index
+an int can hold.
+
 Requires the kernel: build it with ``python cpp/build.py``.
 '''
 

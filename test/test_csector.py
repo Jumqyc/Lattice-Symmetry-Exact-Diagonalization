@@ -7,7 +7,11 @@ What is compared, stage by stage:
 * the Hamiltonian in the momentum-adapted basis, element by element;
 * the dimension of every irrep sector, against the Python decomposition;
 * the eigenvalues of every sector block;
-* the Lanczos solver against the dense eigensolver on the same block.
+* the row projector of a two-dimensional irrep against the isotypic block;
+* the cached and the matrix-free paths against each other;
+* the Lanczos solver against the dense eigensolver on the same block;
+* a ring with complex hopping, where H and H^T differ, against the reference;
+* a worker exception, which has to reach Python as an exception.
 
 Requires the kernel: build it with ``python cpp/build.py``.
 '''

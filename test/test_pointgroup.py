@@ -1,10 +1,10 @@
 '''
 Tests for the point-group part of the symmetry machinery.
 
-Three things are checked:
+What is checked:
 
 1. **Little group.**  For every momentum label the star is computed from the
-   action of the point group on the labels, and the orbit–stabiliser theorem
+   action of the point group on the labels, and the orbit-stabiliser theorem
    ``|Star(k)| * |G_k| = |G_pt|`` must hold.  This is what fails when the
    little-group criterion is applied to the geometric momentum instead of to
    the integer label.
@@ -17,9 +17,22 @@ Three things are checked:
 3. **Sectors.**  The sector decomposition is compared with direct
    diagonalisation, the dimensions are recomputed from characters, and every
    sector vector is tested against the full-space symmetry operators:
-   momentum ``χ_k(t)``, point-group irrep ``Π_α``, spin-flip parity ``s``.
+   momentum ``chi_k(t)``, point-group irrep ``Pi_alpha``, spin-flip parity ``s``.
 
-Everything is checked for the Heisenberg model, which commutes with all three
+4. **Stars.**  ``spectra`` computes one momentum per star and copies the levels;
+   the copied levels must agree with the block at every momentum, and the little
+   groups' irreps are matched by conjugating the character, not by their labels.
+
+5. **Cells with several orbits.**  Species are what a symmetry may exchange, a
+   sublattice exchange is allowed only within a species, and a glide is
+   expressible in the geometry layer and refused by the model.
+
+6. **Orbitals and guards.**  A nontrivial monomial orbital action is resolved and
+   its group law checked; the spin flip, the charge sector, the two-dimensional
+   scope, the Hermiticity, and a spin flip that does not commute with the
+   orbitals are refused when they should be.
+
+Everything is checked for the Heisenberg model, which commutes with all of these
 operations.
 '''
 
