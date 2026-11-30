@@ -630,14 +630,22 @@ def test_affine_space_group(verbose: bool = True) -> bool:
         ((0, 1), '0', None), ((0, 1), '1', None)}
     second = projective and projective_keys and len(values) == len(direct) \
         and np.max(np.abs(values - direct)) < 1e-9
+    # the spin flip commutes with this model, so its parity refines the
+    # projective sectors as well: the doubled group is G_k x Z_2 either way
+    flipped = square.build_sectors(sztot=4, spin_flip=True)
+    values = np.sort(np.concatenate(
+        [np.linalg.eigvalsh(sector.hamiltonian.toarray())
+         for sector in flipped.values()]))
+    third = len(values) == len(direct) and np.max(np.abs(values - direct)) < 1e-9
 
-    ok = first and second
+    ok = first and second and third
     if verbose:
         print(f"  {'✓' if ok else 'FAIL'}  affine space group: glide on a two-site cell, "
               f"the one-cell torus has a trivial cocycle and reproduces the direct "
               f"spectrum {first}; the two-cell torus has omega(g, g) = -1, the "
               f"projective labels at the zone boundary {projective_keys}, and its "
-              f"decomposition reproduces the spectrum {second}")
+              f"decomposition reproduces the spectrum {second}; the spin-flip "
+              f"parities refine it too {third}")
     return ok
 
 
