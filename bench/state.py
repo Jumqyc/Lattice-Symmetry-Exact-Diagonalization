@@ -1,15 +1,4 @@
-'''A fingerprint of the spectra, for comparing before and after an optimisation.
-
-The test suite checks the decomposition against independent oracles, which is what
-makes it trustworthy and what makes it slow.  When the only question is "did this
-change the numbers", a fingerprint answers it in seconds: per sector the size of
-the block, its non-zeros, its trace and Frobenius norm, the lowest levels from
-ARPACK, and the lowest levels from this package's own recurrence.
-
-Usage:
-    python bench/state.py --write     # record the current state
-    python bench/state.py --check     # compare against the recorded state
-'''
+'''A fingerprint of the spectra, for comparing before and after an optimisation. The test suite checks the decomposition against independent oracles, which is what makes it trustworthy and what makes it slow. When the only question is "did this change the numbers", a fingerprint answers it in seconds: per sector the size of the block, its non-zeros, its trace and Frobenius norm, the lowest levels from ARPACK, and the lowest levels from this package's own recurrence. Usage: python bench/state.py --write # record the current state python bench/state.py --check # compare against the recorded state'''
 
 from __future__ import annotations
 
@@ -48,18 +37,7 @@ def models():
 
 
 def fingerprint(model, sztot, spin_flip: bool) -> dict:
-    '''
-    Per sector: the block's shape and weight, and the lowest levels.
-
-    Args:
-        model: the model.
-        sztot: charge sector, or None for the whole space.
-        spin_flip: whether to resolve the spin-flip parity.
-    Returns:
-        The sectors keyed by ``"k|alpha|s"``, each with the shape of its block,
-        its non-zeros, its trace and Frobenius norm, and the lowest levels from
-        ARPACK and from this package's recurrence.
-    '''
+    '''Per sector: the block's shape and weight, and the lowest levels. Args: model: the model. sztot: charge sector, or None for the whole space. spin_flip: whether to resolve the spin-flip parity. Returns: The sectors keyed by ``"k|alpha|s"``, each with the shape of its block, its non-zeros, its trace and Frobenius norm, and the lowest levels from ARPACK and from this package's recurrence.'''
     sectors = model.build_sectors(sztot=sztot, spin_flip=spin_flip)
     ours = model.spectra(sztot=sztot, count=LEVELS, spin_flip=spin_flip)
     out = {}
@@ -86,16 +64,7 @@ def fingerprint(model, sztot, spin_flip: bool) -> dict:
 
 
 def compare(label: str, before: dict, now: dict) -> int:
-    '''
-    Compare two fingerprints of one model.
-
-    Args:
-        label: the model's name, for the messages.
-        before: the recorded fingerprint.
-        now: the fresh one.
-    Returns:
-        The number of differences found.
-    '''
+    '''Compare two fingerprints of one model. Args: label: the model's name, for the messages. before: the recorded fingerprint. now: the fresh one. Returns: The number of differences found.'''
     failures = 0
     for key, entry in now.items():
         recorded = before.get(key)

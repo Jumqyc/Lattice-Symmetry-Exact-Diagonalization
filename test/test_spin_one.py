@@ -1,13 +1,4 @@
-'''
-Spin one: the AKLT ring, where the ground state is known in closed form.
-
-The chain is the first model here whose local dimension is not two, and its ring
-is the first whose point group is not a piece of D2 acting faithfully -- the ring
-reflects in one mirror only.  What is checked is what the VBS state guarantees:
-every bond projector annihilates it, so the ground energy is zero; the ring has no
-edges, so the ground state is unique; and it is a singlet, so <S^2> is zero and the
-state sits in the totally symmetric sector at zero momentum.
-'''
+'''Spin one: the AKLT ring, where the ground state is known in closed form. The chain is the first model here whose local dimension is not two, and its ring is the first whose point group is not a piece of D2 acting faithfully -- the ring reflects in one mirror only. What is checked is what the VBS state guarantees: every bond projector annihilates it, so the ground energy is zero; the ring has no edges, so the ground state is unique; and it is a singlet, so <S^2> is zero and the state sits in the totally symmetric sector at zero momentum.'''
 
 from __future__ import annotations
 
@@ -21,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import reference  # noqa: E402
 from lattsymed.model import Coupling, Model  # noqa: E402
-from lattsymed.representation import TrivialGroup
+from lattsymed.representation import trivial_group
 
 from lattsymed.geometry import twod
 
@@ -41,17 +32,7 @@ def spin_one():
 
 
 def ring(length: int, periodic: bool) -> Model:
-    '''
-    The AKLT chain, H = sum_bonds P_2 with P_2 the projector on total spin two.
-
-    Args:
-        length: number of spin-one sites.
-        periodic: whether the last bond closes the ring.
-    Returns:
-        The model.  The ring is given one cell per site and the point group of the
-        chain -- the identity and the reflection along it; the open chain keeps
-        every site in one cell and takes the trivial group.
-    '''
+    '''The AKLT chain, H = sum_bonds P_2 with P_2 the projector on total spin two. Args: length: number of spin-one sites. periodic: whether the last bond closes the ring. Returns: The model. The ring is given one cell per site and the point group of the chain -- the identity and the reflection along it; the open chain keeps every site in one cell and takes the trivial group.'''
     operators = spin_one()
     if periodic:
         cells = [(A1, length), (A2, 1)]
@@ -60,7 +41,7 @@ def ring(length: int, periodic: bool) -> Model:
     else:
         cells = [(A1 * length, 1), (A2, 1)]
         orbitals = {('A', i): np.array([float(i), 0.0]) for i in range(length)}
-        point_group = TrivialGroup()
+        point_group = trivial_group()
     model = Model(3, cells, orbitals, point_group=point_group)
     # P_2 = 1/3 + (1/2) S.S + (1/6) (S.S)^2, and (S.S)^2 = sum_{a,b} (S_a S_b)(x)(S_a S_b)
     products = [(np.eye(3) / 3.0, np.eye(3))]
@@ -80,18 +61,11 @@ def ring(length: int, periodic: bool) -> Model:
 
 
 def spin_squared(length: int) -> np.ndarray:
-    '''
-    The dense S^2 = (sum_i S_i)^2 of a chain of *length* spin-one sites.
-
-    Args:
-        length: number of sites.
-    Returns:
-        A dense matrix on the whole space, in the basis order of the package.
-    '''
+    '''The dense S^2 = (sum_i S_i)^2 of a chain of *length* spin-one sites. Args: length: number of sites. Returns: A dense matrix on the whole space, in the basis order of the package.'''
     operators = spin_one()
     model = Model(3, [(A1 * length, 1), (A2, 1)],
                   {('A', i): np.array([float(i), 0.0]) for i in range(length)},
-                  point_group=TrivialGroup())
+                  point_group=trivial_group())
     for i in range(length):
         model.add_coupling(Coupling(3, (i,), *[(a @ a,) for a in operators]))
     for i in range(length):
@@ -100,15 +74,8 @@ def spin_squared(length: int) -> np.ndarray:
     return reference.hamiltonian(model, None)
 
 
-def test_ring(length: int = 6) -> bool:
-    '''
-    The bulk ground state of the ring: unique, at zero energy, and a singlet.
-
-    Args:
-        length: number of sites.
-    Returns:
-        Whether every check passed.
-    '''
+def test_ring(length: int = 6, verbose: bool = True) -> bool:
+    '''The bulk ground state of the ring: unique, at zero energy, and a singlet. Args: length: number of sites. Returns: Whether every check passed.'''
     model = ring(length, periodic=True)
     sectors = model.build_sectors()
     total = 3 ** length
@@ -126,7 +93,8 @@ def test_ring(length: int = 6) -> bool:
                         float(np.vdot(state, squared @ state).real / np.vdot(state, state).real)))
     unique = len(grounds) == 1
     if not grounds:
-        print(f"  FAIL  AKLT ring L={length}: no ground state found")
+        if verbose:
+            print(f"  FAIL  AKLT ring L={length}: no ground state found")
         return False
     key, energy, spin = grounds[0]
     symmetric = str(key[0]) == '(0, 0)' and str(key[1]).startswith('A1')
@@ -134,37 +102,31 @@ def test_ring(length: int = 6) -> bool:
 
     exact = reference.spectrum(reference.hamiltonian(model, None))
     gap = float(np.sort(exact)[len(grounds)] - np.sort(exact)[0]) if grounds else 0.0
-    print(f"  {'✓' if ok else 'FAIL'}  AKLT ring L={length}: {len(sectors)} sectors "
-          f"summing to {sum(sizes.values())} of {total}, ground state "
-          f"{'unique' if unique else len(grounds)} in {key} with E {energy:.1e} and "
-          f"<S^2> {spin:.1e}, bulk gap {gap:.4f}")
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  AKLT ring L={length}: {len(sectors)} sectors summing to {sum(sizes.values())} of {total}, ground state {'unique' if unique else len(grounds)} in {key} with E {energy:.1e} and <S^2> {spin:.1e}, bulk gap {gap:.4f}")
     return ok
 
 
-def test_open_chain(length: int = 4) -> bool:
-    '''
-    The open chain: zero energy, and the edge spins give four ground states.
-
-    Args:
-        length: number of sites.
-    Returns:
-        Whether every check passed.
-    '''
+def test_open_chain(length: int = 4, verbose: bool = True) -> bool:
+    '''The open chain: zero energy, and the edge spins give four ground states. Args: length: number of sites. Returns: Whether every check passed.'''
     model = ring(length, periodic=False)
     values = np.sort(reference.spectrum(reference.hamiltonian(model, None)))
     degenerate = int(np.sum(np.abs(values[:4] - values[0]) < 1e-9))
     ok = abs(values[0]) < 1e-9 and degenerate == 4
-    print(f"  {'✓' if ok else 'FAIL'}  AKLT open chain L={length}: lowest {values[0]:.1e}, "
-          f"ground degeneracy {degenerate} (two free spin halves), next level "
-          f"{values[4]:.4f}")
+    if verbose:
+        print(f"  {'✓' if ok else 'FAIL'}  AKLT open chain L={length}: lowest {values[0]:.1e}, ground degeneracy {degenerate} (two free spin halves), next level {values[4]:.4f}")
     return ok
 
 
 def main() -> int:
-    '''Run the checks and report.'''
-    results = [test_ring(6), test_open_chain(4)]
-    return 0 if all(results) else 1
-
+    checks = [('ring', lambda: test_ring(verbose=False)),
+              ('open chain', lambda: test_open_chain(verbose=False))]
+    ok = True
+    for name, check in checks:
+        passed = check()
+        print(f"  {'✓' if passed else 'FAIL'}  {name}")
+        ok = ok and passed
+    return 0 if ok else 1
 
 if __name__ == '__main__':
     raise SystemExit(main())

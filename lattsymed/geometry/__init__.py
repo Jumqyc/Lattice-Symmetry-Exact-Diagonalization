@@ -1,6 +1,4 @@
-'''
-The geometries this package knows: two dimensions, cyclic and dihedral groups.
-'''
+'''The geometries this package knows: two dimensions, cyclic and dihedral groups.'''
 
 from . import twod
 

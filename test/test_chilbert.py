@@ -1,23 +1,4 @@
-'''
-Test of the state layer: the basis, the action of the group, and the momentum
-basis.
-
-Each of the three is checked against something it cannot influence:
-
-* the basis against the tuples ``itertools`` writes down, which is the
-  definition of the computational basis;
-* the action of every group element against the action layer's ``on_state``,
-  which is where the site permutation and the local phase are defined;
-* the momentum basis against the properties it has to have -- orthonormal
-  columns, an eigenvalue of every translation, and as many columns as the charge
-  sector has states.
-
-Also checked: charge assignments with all-positive and all-negative charges, the
-counting index against the bit vector, and the refusal of a basis past the index
-an int can hold.
-
-Requires the kernel: build it with ``python cpp/build.py``.
-'''
+'''Test of the state layer: the basis, the action of the group, and the momentum basis. Each of the three is checked against something it cannot influence: * the basis against the tuples ``itertools`` writes down, which is the definition of the computational basis; * the action of every group element against the action layer's ``on_state``, which is where the site permutation and the local phase are defined; * the momentum basis against the properties it has to have -- orthonormal columns, an eigenvalue of every translation, and as many columns as the charge sector has states. Also checked: charge assignments with all-positive and all-negative charges, the counting index against the bit vector, and the refusal of a basis past the index an int can hold. Requires the kernel: build it with ``python cpp/build.py``.'''
 
 import os
 import sys
@@ -29,8 +10,9 @@ import numpy as np
 import reference
 
 from lattsymed.geometry import twod
+from lattsymed._kernel import monomial_of
 from lattsymed.model import Coupling, Model
-from lattsymed.hilbert_action import circle_doublet
+from lattsymed.model import action_on_state, circle_doublet
 
 try:
     from lattsymed import _ext as _edkern
@@ -78,39 +60,18 @@ def heisenberg(N, point_group, a1=A1, a2=A2, orbital_mixing=None, local_charge=N
     return model
 
 
-def local_tables(model: Model, action) -> tuple[list[int], list[complex]]:
-    '''
-    Expand a Python monomial action into per-site local tables.
-
-    Args:
-        model: the model, for the site count and the species of every site.
-        action: a ``hilbert_action.MonomialAction``.
-    Returns:
-        (local_perm, local_phase), flattened as ``site * local_dim + value``.
-    '''
-    sites, dim = model.size_of_unit_cell, model.physical_dim
-    perm = np.tile(np.arange(dim), sites)
-    phase = np.ones(sites * dim, dtype=complex)
-    for i in range(sites):
-        if action.local[i] is not None:
-            p, q = action.local[i]
-            perm[i * dim:(i + 1) * dim] = p
-            phase[i * dim:(i + 1) * dim] = q
-    return perm.tolist(), phase.tolist()
-
-
 def translation_action(model: Model, t) -> '_edkern.MonomialAction':
     '''The C++ action of one translation.'''
-    perm, phase = local_tables(model, model.hilbert[0])   # identity local action
-    return _edkern.MonomialAction(model._translation_perm(t).perm.astype(int).tolist(),
-                                  perm, [1.0 + 0.0j] * len(phase))
+    return monomial_of(model, model._translation_perm(t),
+                               [None] * model.size_of_unit_cell)
 
 
 def cxx_action(model: Model, op) -> '_edkern.MonomialAction':
     '''The C++ action of one point-group operation.'''
-    action = model._action_for(op)
-    perm, phase = local_tables(model, action)
-    return _edkern.MonomialAction(action.site.perm.astype(int).tolist(), perm, phase)
+    element = int(op) if isinstance(op, (int, np.integer)) else model.point_group.index(op)
+    return monomial_of(model, model.on_sites(element),
+                       [model.on_locals(element, site)
+                        for site in range(model.size_of_unit_cell)])
 
 
 def test_basis(model: Model, sztot, label: str, verbose: bool = True) -> bool:
@@ -125,8 +86,7 @@ def test_basis(model: Model, sztot, label: str, verbose: bool = True) -> bool:
                                      for i in range(basis.size()))
     ok = same_size and same_states and same_index
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  {label}: |H| = {basis.size()}/{len(states)}, "
-              f"same order {same_states}, index map {same_index}")
+        print(f"  {'✓' if ok else 'FAIL'}  {label}: |H| = {basis.size()}/{len(states)}, same order {same_states}, index map {same_index}")
     return ok
 
 
@@ -139,17 +99,19 @@ def test_action(model: Model, sztot, label: str, verbose: bool = True) -> bool:
     ok = True
     index_of = {state: row for row, state in enumerate(states)}
     probe = states[:: max(1, len(states) // 16)]          # a spread of states
-    for index, action in enumerate(model.hilbert):
-        cxx = cxx_action(model, model.actions[index].rotation)
+    sites = model.size_of_unit_cell
+    for element in range(len(model._operations)):
+        cxx = cxx_action(model, element)
+        site = model.on_sites(element)
+        local = [model.on_locals(element, index) for index in range(sites)]
         for state in probe:
             image, phase = _edkern.apply(basis, cxx, basis.state(index_of[state]))
-            py_image, py_phase = action.on_state(state)
+            py_image, py_phase = action_on_state(site, local, state)
             ok &= tuple(basis.unpack(image)) == py_image
             worst = max(worst, abs(complex(phase) - py_phase))
     ok &= worst < 1e-12
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  {label}: {len(model.hilbert)} elements x "
-              f"{len(probe)} states, max phase difference {worst:.1e}")
+        print(f"  {'✓' if ok else 'FAIL'}  {label}: {len(model._operations)} elements x {len(probe)} states, max phase difference {worst:.1e}")
     return ok
 
 
@@ -162,14 +124,7 @@ def to_scipy(matrix):
 
 def test_momentum(model: Model, sztot, label: str, tol: float = 1e-10,
                   verbose: bool = True) -> bool:
-    '''
-    The momentum basis is orthonormal, translation-diagonal and complete.
-
-    Every column is checked for its norm, a sample of four columns per momentum
-    for the eigenvalue property, and the count over all momenta for
-    completeness: those three are what a momentum-adapted basis has to satisfy,
-    and none of them can be satisfied by accident.
-    '''
+    '''The momentum basis is orthonormal, translation-diagonal and complete. Every column is checked for its norm, a sample of four columns per momentum for the eigenvalue property, and the count over all momenta for completeness: those three are what a momentum-adapted basis has to satisfy, and none of them can be satisfied by accident.'''
     basis = _edkern.Basis(model.size_of_unit_cell, model.physical_dim,
                           list(model.local_charge), sztot)
     translations = [translation_action(model, t) for t in model.tr_group]
@@ -210,21 +165,12 @@ def test_momentum(model: Model, sztot, label: str, tol: float = 1e-10,
     complete = columns_total == basis.size()
     ok = norm_error < tol and diagonal_error < tol and complete
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  {label}: {columns_total} columns over all momenta "
-              f"({basis.size()} states), |norm - 1| {norm_error:.1e}, "
-              f"|U(t)v - chi v| {diagonal_error:.1e}, complete {complete}")
+        print(f"  {'✓' if ok else 'FAIL'}  {label}: {columns_total} columns over all momenta ({basis.size()} states), |norm - 1| {norm_error:.1e}, |U(t)v - chi v| {diagonal_error:.1e}, complete {complete}")
     return ok
 
 
 def test_charge_signs(verbose: bool = True) -> bool:
-    """
-    The charge table handles all-positive and all-negative local charges.
-
-    The counting table is indexed by the remaining charge of a suffix, and its
-    base is the empty suffix at charge zero; the interval has to contain that
-    zero whatever the sign of the local charges.  Both signs are checked
-    against the reference basis written out by ``itertools``.
-    """
+    """The charge table handles all-positive and all-negative local charges. The counting table is indexed by the remaining charge of a suffix, and its base is the empty suffix at charge zero; the interval has to contain that zero whatever the sign of the local charges. Both signs are checked against the reference basis written out by ``itertools``."""
     failures = []
     for charge, sztot in [((1, 2), 3), ((-2, -1), -3)]:
         states = [state for state in product(range(2), repeat=2)
@@ -236,23 +182,16 @@ def test_charge_signs(verbose: bool = True) -> bool:
                 and all(basis.index(basis.state(row)) == row
                         for row in range(basis.size())))
         if not same:
-            failures.append(f'charge {charge}, sztot {sztot}: '
-                            f'{basis.size()} states against {len(states)}')
+            failures.append(f'charge {charge}, sztot {sztot}: {basis.size()} states against {len(states)}')
     ok = not failures
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  charge signs: all-positive and "
-              f"all-negative local charges enumerate and index"
+        print(f"  {'✓' if ok else 'FAIL'}  charge signs: all-positive and all-negative local charges enumerate and index"
               + ('' if ok else ': ' + '; '.join(failures)))
     return ok
 
 
 def test_counting_index(verbose: bool = True) -> bool:
-    """
-    The table-free counting index agrees with the bit-vector index.
-
-    ``with_table=False`` forces the counting path; every basis state and a
-    sample of states outside the basis are compared with the default path.
-    """
+    """The table-free counting index agrees with the bit-vector index. ``with_table=False`` forces the counting path; every basis state and a sample of states outside the basis are compared with the default path."""
     charge = [0, 1]
     table = _edkern.Basis(4, 2, charge, 2)
     counting = _edkern.Basis(4, 2, charge, 2, False)
@@ -267,19 +206,12 @@ def test_counting_index(verbose: bool = True) -> bool:
                 break
     ok = not failures
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  counting index agrees with the bit vector "
-              f"({table.size()} states)" + ('' if ok else ': ' + '; '.join(failures)))
+        print(f"  {'✓' if ok else 'FAIL'}  counting index agrees with the bit vector ({table.size()} states)" + ('' if ok else ': ' + '; '.join(failures)))
     return ok
 
 
 def test_basis_limit(verbose: bool = True) -> bool:
-    """
-    A basis too large for an int index is refused before it is built.
-
-    A state's index is an int, so a basis past that cannot be numbered; the
-    counting table knows the exact size before the walk, so the refusal costs
-    nothing -- no allocation is attempted.
-    """
+    """A basis too large for an int index is refused before it is built. A state's index is an int, so a basis past that cannot be numbered; the counting table knows the exact size before the walk, so the refusal costs nothing -- no allocation is attempted."""
     refused = 0
     for args in ((40, 2, [0, 1], None), (35, 2, [0, 1], 17)):
         try:
@@ -288,8 +220,7 @@ def test_basis_limit(verbose: bool = True) -> bool:
             refused += 1
     ok = refused == 2
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  a basis past the int index is refused before "
-              f"it is built ({refused}/2)")
+        print(f"  {'✓' if ok else 'FAIL'}  a basis past the int index is refused before it is built ({refused}/2)")
     return ok
 
 
@@ -306,24 +237,29 @@ def main():
         ('2x2 two-orbital, D4', lambda: heisenberg(2, twod.D4(), orbital_mixing=orbital,
                                                    local_charge=(0, 1, 0, 1)), None),
     ]
-    results = {'basis': True, 'action': True, 'momentum': True,
-               'charge signs': test_charge_signs(),
-               'counting index': test_counting_index(),
-               'basis limit': test_basis_limit()}
-    for name, build, sztot in cases:
-        model = build()
-        print(f'── {name} ──')
-        results['basis'] &= test_basis(model, sztot, name + ' basis')
-        results['action'] &= test_action(model, sztot, name + ' action')
-        results['momentum'] &= test_momentum(model, sztot, name + ' momentum basis')
-        print()
 
-    failed = [k for k, v in results.items() if not v]
-    if failed:
-        print('FAILED: ' + ', '.join(failed))
+    def run_cases(check):
+        ok = True
+        for name, build, sztot in cases:
+            ok = check(build(), sztot, name, verbose=False) and ok
+        return ok
+
+    checks = [
+        ('basis', lambda: run_cases(test_basis)),
+        ('action', lambda: run_cases(test_action)),
+        ('momentum basis', lambda: run_cases(test_momentum)),
+        ('charge signs', lambda: test_charge_signs(verbose=False)),
+        ('counting index', lambda: test_counting_index(verbose=False)),
+        ('basis limit', lambda: test_basis_limit(verbose=False)),
+    ]
+    ok = True
+    for name, check in checks:
+        passed = check()
+        print(f"  {'✓' if passed else 'FAIL'}  {name}")
+        ok = ok and passed
+    if not ok:
         sys.exit(1)
     print('The C++ state layer agrees with the Python one.')
-
 
 if __name__ == '__main__':
     main()

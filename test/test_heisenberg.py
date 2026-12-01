@@ -1,16 +1,4 @@
-'''
-The Heisenberg model on a 3x3 torus: every sector decomposition reproduces the
-dense spectrum.
-
-Three things are compared, each with fewer symmetries than the next:
-
-* the dense Hamiltonian, assembled straight from the couplings, and diagonalised;
-* the momentum sectors alone, without the point group;
-* the full decomposition, with the point group and with the spin flip.
-
-The first is the oracle and lives in ``reference.py``; it shares no code with the
-library, so agreement is not a tautology.  The last two are built by the kernel.
-'''
+'''The Heisenberg model on a 3x3 torus: every sector decomposition reproduces the dense spectrum. Three things are compared, each with fewer symmetries than the next: * the dense Hamiltonian, assembled straight from the couplings, and diagonalised; * the momentum sectors alone, without the point group; * the full decomposition, with the point group and with the spin flip. The first is the oracle and lives in ``reference.py``; it shares no code with the library, so agreement is not a tautology. The last two are built by the kernel.'''
 
 import os
 import sys
@@ -45,16 +33,7 @@ def build_heisenberg_model() -> Model:
 
 
 def momentum_spectrum(model, sztot=None) -> np.ndarray:
-    '''
-    The whole spectrum through the momentum sectors alone.
-
-    Args:
-        model: the model.
-        sztot: total charge, or None for the whole space.
-    Returns:
-        The eigenvalues, ascending, with the momentum projection applied and the
-        point group not resolved: every momentum sector is one block.
-    '''
+    '''The whole spectrum through the momentum sectors alone. Args: model: the model. sztot: total charge, or None for the whole space. Returns: The eigenvalues, ascending, with the momentum projection applied and the point group not resolved: every momentum sector is one block.'''
     basis = kernel.basis_of(model, sztot)
     terms = kernel.coupling_terms(model)
     translations = kernel.translations(model)
@@ -73,24 +52,16 @@ def momentum_spectrum(model, sztot=None) -> np.ndarray:
     return np.sort(np.concatenate(values))
 
 
-def report(name: str, found: np.ndarray, want: np.ndarray, tol: float = 1e-10) -> bool:
-    '''
-    Compare two spectra and print the result.
-
-    Args:
-        name: label for the line.
-        found: the spectrum under test.
-        want: the reference spectrum.
-        tol: tolerance on the largest difference.
-    Returns:
-        True if the spectra agree.
-    '''
+def report(name: str, found: np.ndarray, want: np.ndarray, tol: float = 1e-10,
+           verbose: bool = True) -> bool:
+    '''Compare two spectra and print the result. Args: name: label for the line. found: the spectrum under test. want: the reference spectrum. tol: tolerance on the largest difference. Returns: True if the spectra agree.'''
     if len(found) != len(want):
-        print(f'  FAIL {name}: {len(found)} eigenvalues against {len(want)}')
+        if verbose:
+            print(f'  FAIL {name}: {len(found)} eigenvalues against {len(want)}')
         return False
     difference = float(np.max(np.abs(found - want)))
-    print(f"  {'✓' if difference < tol else 'FAIL'}  {name}: {len(found)} eigenvalues, "
-          f"max |ΔE| = {difference:.1e}")
+    if verbose:
+        print(f"  {'✓' if difference < tol else 'FAIL'}  {name}: {len(found)} eigenvalues, max |ΔE| = {difference:.1e}")
     return difference < tol
 
 
@@ -99,25 +70,28 @@ def main() -> None:
         print('  skipped: the C++ kernel is not built (python cpp/build.py)')
         sys.exit(0)
     model = build_heisenberg_model()
-    print(f'3x3 Heisenberg, D4: {model.size_of_unit_cell} sites, '
-          f'|G_tr| = {len(model.tr_group)}, |G_pt| = {len(list(model.point_group))}')
     dense = reference.spectrum(reference.hamiltonian(model))
-    print(f'  reference: {len(dense)} states, dense diagonalisation')
-
-    ok = report('momentum sectors', momentum_spectrum(model), dense)
-    ok &= report('full decomposition', reference.sector_spectrum(model.build_sectors()), dense)
-
     flipped = model.build_sectors(spin_flip=True)
-    ok &= report('full decomposition + spin flip', reference.sector_spectrum(flipped), dense)
-    dimensions = sum(sector.dim for sector in flipped.values())
-    ok &= dimensions == len(dense)
-    print(f"  {'✓' if dimensions == len(dense) else 'FAIL'}  dimensions add up: "
-          f"{dimensions}/{len(dense)}")
-
-    print('Test passed.' if ok else 'TEST FAILED.')
+    checks = [
+        ('momentum sectors',
+         lambda: report('momentum sectors', momentum_spectrum(model), dense, verbose=False)),
+        ('full decomposition',
+         lambda: report('full decomposition', reference.sector_spectrum(
+             model.build_sectors()), dense, verbose=False)),
+        ('full decomposition + spin flip',
+         lambda: report('full decomposition + spin flip', reference.sector_spectrum(
+             flipped), dense, verbose=False)),
+        ('dimensions add up',
+         lambda: sum(sector.dim for sector in flipped.values()) == len(dense)),
+    ]
+    ok = True
+    for name, check in checks:
+        passed = check()
+        print(f"  {'✓' if passed else 'FAIL'}  {name}")
+        ok = ok and passed
     if not ok:
         sys.exit(1)
-
+    print('Test passed.')
 
 if __name__ == '__main__':
     main()

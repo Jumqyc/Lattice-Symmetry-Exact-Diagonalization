@@ -1,24 +1,4 @@
-'''
-Test of the induced-character formula of doc/main.tex against the great
-orthogonality theorem.
-
-For a momentum *label* k (an integer tuple) with little group G_k, the irrep
-``(k, α)`` of the lattice group ``G_latt = G_tr ⋊ G_pt`` is induced from
-``χ_k ⊗ χ_α``; its character is
-
-    χ_{k,α}(t, r) = Σ_{γ ∈ G_pt / G_k} χ_k(γ t) · χ̃_α(γ r γ^{-1}),
-
-where χ̃_α is χ_α on G_k and zero outside, and γ runs over a transversal of
-G_k in G_pt (``Model.little_group`` returns the parent element of one
-representative of each right coset).  Only one momentum per star is induced,
-because k and r k give equivalent representations.
-
-The test verifies, for every lattice and point group in CASES,
-
-    Σ_{g ∈ G_latt} χ_i(g) χ_j*(g) = |G_latt| δ_ij ,
-    Σ_i d_i² = |G_latt| ,
-    χ_i(e) = |G_pt / G_k| · d_α .
-'''
+'''Test of the induced-character formula of doc/main.tex against the great orthogonality theorem. For a momentum *label* k (an integer tuple) with little group G_k, the irrep ``(k, α)`` of the lattice group ``G_latt = G_tr ⋊ G_pt`` is induced from ``χ_k ⊗ χ_α``; its character is χ_{k,α}(t, r) = Σ_{γ ∈ G_pt / G_k} χ_k(γ t) · χ̃_α(γ r γ^{-1}), where χ̃_α is χ_α on G_k and zero outside, and γ runs over a transversal of G_k in G_pt (``Model.little_group`` returns the parent element of one representative of each right coset). Only one momentum per star is induced, because k and r k give equivalent representations. The test verifies, for every lattice and point group in CASES, Σ_{g ∈ G_latt} χ_i(g) χ_j*(g) = |G_latt| δ_ij , Σ_i d_i² = |G_latt| , χ_i(e) = |G_pt / G_k| · d_α .'''
 
 import os
 import sys
@@ -51,13 +31,7 @@ def star(model: Model, k: tuple[int, ...]) -> set[tuple[int, ...]]:
 
 def test_sector_specs(model: Model, label: str, tol: float = 1e-10,
                       verbose: bool = True) -> bool:
-    '''
-    A spec carries the whole sector: its keys, its dimension and its character.
-
-    The dimension is the character of the identity, the two factors of the spec
-    multiply back into the induced character over the whole group, and the specs
-    cover every momentum exactly once per little-group irrep.
-    '''
+    '''A spec carries the whole sector: its keys, its dimension and its character. The dimension is the character of the identity, the two factors of the spec multiply back into the induced character over the whole group, and the specs cover every momentum exactly once per little-group irrep.'''
     specs = list(model.sector_specs())
     rotations = list(model.point_group)
     order = len(model.tr_group) * len(rotations)
@@ -76,22 +50,19 @@ def test_sector_specs(model: Model, label: str, tol: float = 1e-10,
     for spec in specs:
         identity_value = spec.characters[identity_index]
         if abs(identity_value - spec.irrep_dim) > tol:
-            failures.append(f'{spec.key}: chi(e) = {identity_value:.3f} but '
-                            f'irrep_dim = {spec.irrep_dim}')
+            failures.append(f'{spec.key}: chi(e) = {identity_value:.3f} but irrep_dim = {spec.irrep_dim}')
         # chi_{k,alpha}(t, r) = sum_gamma chi_k(gamma t) chi~_alpha(gamma r gamma^-1)
         k, alpha, _ = spec.key
         little, cosets = model.little_group(k)
-        little_ops = list(little)
+        little_ops = list(little.group)
         # the model hands the coset representatives back as parent element
         # indices; the rebuild below works in matrices, so map them once
         point_operations = list(model.point_group)
-        little_dim = little.irrep_dim(alpha)
+        little_dim = little.group.irrep_dim(alpha)
         if spec.little_dim != little_dim:
-            failures.append(f'{spec.key}: little_dim = {spec.little_dim} but '
-                            f'the little group says {little_dim}')
+            failures.append(f'{spec.key}: little_dim = {spec.little_dim} but the little group says {little_dim}')
         if spec.irrep_dim != len(cosets) * little_dim:
-            failures.append(f'{spec.key}: irrep_dim = {spec.irrep_dim} but '
-                            f'|cosets|*d_alpha = {len(cosets) * little_dim}')
+            failures.append(f'{spec.key}: irrep_dim = {spec.irrep_dim} but |cosets|*d_alpha = {len(cosets) * little_dim}')
         rebuild = np.zeros(order, dtype=complex)
         for i, t in enumerate(model.tr_group):
             t_array = np.asarray(t)
@@ -104,7 +75,7 @@ def test_sector_specs(model: Model, label: str, tol: float = 1e-10,
                     weight = model.tr_group.character(k, moved)
                     conjugated = gamma @ r @ np.linalg.inv(gamma)
                     if any(np.allclose(conjugated, op) for op in little_ops):
-                        value += weight * little.character(alpha, conjugated)
+                        value += weight * little.group.character(alpha, conjugated)
                 rebuild[i * len(rotations) + j] = value
         worst = float(np.max(np.abs(rebuild - spec.characters)))
         if worst > tol:
@@ -113,8 +84,7 @@ def test_sector_specs(model: Model, label: str, tol: float = 1e-10,
     # doubled and the second block is the parity times the first
     for spec in model.sector_specs(spin_flip=True):
         if len(spec.characters) != 2 * order:
-            failures.append(f'{spec.key}: {len(spec.characters)} characters for '
-                            f'|G_latt x Z_2| = {2 * order}')
+            failures.append(f'{spec.key}: {len(spec.characters)} characters for |G_latt x Z_2| = {2 * order}')
             continue
         parity = spec.key[2]
         if not np.allclose(spec.characters[order:], parity * spec.characters[:order]):
@@ -125,25 +95,14 @@ def test_sector_specs(model: Model, label: str, tol: float = 1e-10,
         failures.append(f'{covered} momenta covered of {momenta}')
     ok = not failures
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  {label}: {len(specs)} specs over {covered} momenta, "
-              f"dimension and factors agree with the induced character"
+        print(f"  {'✓' if ok else 'FAIL'}  {label}: {len(specs)} specs over {covered} momenta, dimension and factors agree with the induced character"
               + ('' if ok else ': ' + '; '.join(failures[:2])))
     return ok
 
 
 def test_orthogonality(model: Model, label: str, tol: float = 1e-10,
                        verbose: bool = True) -> bool:
-    '''
-    Orthogonality, completeness and dimension of the induced characters.
-
-    Args:
-        model: the lattice.
-        label: name used in the log.
-        tol: absolute tolerance on the inner products.
-        verbose: print the result.
-    Returns:
-        True if all checks passed.
-    '''
+    '''Orthogonality, completeness and dimension of the induced characters. Args: model: the lattice. label: name used in the log. tol: absolute tolerance on the inner products. verbose: print the result. Returns: True if all checks passed.'''
     ops = list(model.point_group)
     order = len(model.tr_group) * len(ops)
     # one momentum per star
@@ -169,12 +128,9 @@ def test_orthogonality(model: Model, label: str, tol: float = 1e-10,
         if abs(identity_value - dims[key]) > tol:
             failures.append(f'χ_{key}(e) = {identity_value:.6f} but dim = {dims[key]}')
     if abs(sum(d ** 2 for d in dims.values()) - order) > tol:
-        failures.append(f"Σ d² = {sum(d ** 2 for d in dims.values()):.6f} "
-                        f"(expected |G_latt| = {order})")
+        failures.append(f"Σ d² = {sum(d ** 2 for d in dims.values()):.6f} (expected |G_latt| = {order})")
     if verbose:
-        print(f"  {'✓' if not failures else 'FAIL'}  {label}: {len(keys)} sectors, "
-              f"{len(keys)} induced irreps, |G_latt| = {order}, "
-              f"Σ d² = {sum(d ** 2 for d in dims.values()):.0f}")
+        print(f"  {'✓' if not failures else 'FAIL'}  {label}: {len(keys)} sectors, {len(keys)} induced irreps, |G_latt| = {order}, Σ d² = {sum(d ** 2 for d in dims.values()):.0f}")
         for line in failures[:3]:
             print('       ' + line)
     return not failures
@@ -191,22 +147,32 @@ CASES = [
 ]
 
 
-def main():
-    print('══════════════════════════════════════════════════════════')
-    print('Induced-character orthogonality tests')
-    print('══════════════════════════════════════════════════════════')
-    print()
+def test_induced_characters() -> bool:
+    '''The induced character and the sector records, for every case.'''
     ok = True
     for label, N1, N2, pg, a1, a2 in CASES:
         model = build(N1, N2, pg, a1, a2)
-        ok &= test_orthogonality(model, label)
-        ok &= test_sector_specs(model, label)
-    print()
-    if not ok:
-        print('TEST FAILED.')
+        ok = test_orthogonality(model, label) and ok
+        ok = test_sector_specs(model, label) and ok
+    return ok
+
+
+def test_induced_characters(verbose: bool = True) -> bool:
+    '''The induced character and the sector records, for every case.'''
+    ok = True
+    for label, N1, N2, pg, a1, a2 in CASES:
+        model = build(N1, N2, pg, a1, a2)
+        ok = test_orthogonality(model, label, verbose=verbose) and ok
+        ok = test_sector_specs(model, label, verbose=verbose) and ok
+    return ok
+
+
+def main():
+    passed = test_induced_characters(verbose=False)
+    print(f"  {'✓' if passed else 'FAIL'}  induced characters")
+    if not passed:
         sys.exit(1)
     print('All induced-character tests passed.')
-
 
 if __name__ == '__main__':
     main()

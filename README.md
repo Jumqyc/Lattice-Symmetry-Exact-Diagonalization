@@ -32,9 +32,9 @@ tests, where they are the oracle the sparse results are compared against.
 | `lattsymed/group.py` | finite groups as integer-indexed multiplication tables, with numeric character tables |
 | `lattsymed/representation.py` | a point group: a finite group realized by 2x2 operations, its irreps named |
 | `lattsymed/lattice_action.py` | `Lattice`, the translation group, affine (space-group) geometry |
-| `lattsymed/hilbert_action.py` | how an action acts on the computational basis |
+| `lattsymed/spacegroup.py` | the lattice group as an extension of the point group by the translations: section, cocycle, little groups |
 | `lattsymed/geometry/twod.py` | `C_n` and `D_n` in two dimensions |
-| `lattsymed/model.py` | `Model`, `Coupling`, `SectorSpec`, sectors and their spectra |
+| `lattsymed/model.py` | `Model`, `Coupling`, `SectorSpec`, the action values, sectors and their spectra |
 | `lattsymed/_kernel.py` | the bridge: the model as the arrays the kernel takes, and back |
 | `cpp/` | the kernel: basis, monomial actions, Hamiltonian, sectors, solvers |
 | `test/` | one script per layer, each checked against an independent reference |
@@ -88,10 +88,11 @@ the couplings to repair.  The couplings have to give a
 Hermitian operator: `spectra` and `build_sectors` refuse a term whose conjugate
 is missing, which would otherwise be diagonalised as if it were Hermitian.
 
-A sector is a pair (momentum, little-group irrep); `SectorSpec` carries its induced
-character on every element of the lattice group together with the two factors the
-projection applies -- the momentum character on the translations and the little
-group's on its own elements.  `Sector.dim` is the dimension of the block; the two
+A sector is an irrep of the lattice group; `SectorSpec` carries its induced
+character on every element of the group.  The projection is the one sum over the
+group's elements, evaluated in the Mackey factorization -- the momentum character
+on the translations first, then the little group's on its own elements -- which is
+the same projector, split for cost.  `Sector.dim` is the dimension of the block; the two
 irrep dimensions on the spec are named separately.  `spin_flip=True` splits each
 sector by the parity of the spin flip.  The flip has to commute with every term
 and with the group, and it has to preserve the charge sector -- the test is
@@ -132,7 +133,7 @@ package is imported from the checkout.
 
 Each file is a standalone script, not a pytest module: the checks take a model as
 an argument, so pytest would collect them as broken tests.  The seven scripts
-together run 97 checks.  Run them from the repository root:
+together run 39 one-line tests.  Run them from the repository root:
 
 ```sh
 .venv/bin/python test/test_group.py          # the group core against independent formulas

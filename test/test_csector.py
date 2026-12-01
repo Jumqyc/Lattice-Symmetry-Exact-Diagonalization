@@ -1,20 +1,4 @@
-'''
-Test of the C++ Hamiltonian and sector layer against the Python reference.
-
-What is compared, stage by stage:
-
-* the Hamiltonian assembled from the couplings, element by element;
-* the Hamiltonian in the momentum-adapted basis, element by element;
-* the dimension of every irrep sector, against the Python decomposition;
-* the eigenvalues of every sector block;
-* the row projector of a two-dimensional irrep against the isotypic block;
-* the cached and the matrix-free paths against each other;
-* the Lanczos solver against the dense eigensolver on the same block;
-* a ring with complex hopping, where H and H^T differ, against the reference;
-* a worker exception, which has to reach Python as an exception.
-
-Requires the kernel: build it with ``python cpp/build.py``.
-'''
+'''Test of the C++ Hamiltonian and sector layer against the Python reference. What is compared, stage by stage: * the Hamiltonian assembled from the couplings, element by element; * the Hamiltonian in the momentum-adapted basis, element by element; * the dimension of every irrep sector, against the Python decomposition; * the eigenvalues of every sector block; * the row projector of a two-dimensional irrep against the isotypic block; * the cached and the matrix-free paths against each other; * the Lanczos solver against the dense eigensolver on the same block; * a ring with complex hopping, where H and H^T differ, against the reference; * a worker exception, which has to reach Python as an exception. Requires the kernel: build it with ``python cpp/build.py``.'''
 
 import os
 import sys
@@ -25,6 +9,7 @@ import reference
 from scipy.sparse import csr_matrix
 
 from lattsymed.geometry import twod
+from lattsymed._kernel import monomial_of
 from lattsymed.model import Coupling, Model
 
 try:
@@ -63,14 +48,7 @@ def heisenberg(N, point_group, a1=A1, a2=A2) -> Model:
 
 
 def complex_ring(L: int, phi: float = 0.4) -> Model:
-    '''
-    Complex nearest- and next-nearest-neighbour hopping on an L-site ring.
-
-    The Hamiltonian is Hermitian and conserves the charge, but it is not real: a
-    uniform phase on the bonds is not a gauge choice once the next-nearest bonds
-    are there, so the momentum sectors are not symmetric under ``k -> -k``.  A
-    real Hamiltonian cannot tell ``H`` from ``H^T``; this one can.
-    '''
+    '''Complex nearest- and next-nearest-neighbour hopping on an L-site ring. The Hamiltonian is Hermitian and conserves the charge, but it is not real: a uniform phase on the bonds is not a gauge choice once the next-nearest bonds are there, so the momentum sectors are not symmetric under ``k -> -k``. A real Hamiltonian cannot tell ``H`` from ``H^T``; this one can.'''
     model = Model(2, [(A1, L), (A2, 1)], {('A', 0): np.array([0., 0.])})
     up = np.array([[0., 0.], [1., 0.]], dtype=complex)       # |0> -> |1>
     down = up.T
@@ -113,38 +91,16 @@ def cxx_couplings(model: Model) -> list:
 
 def cxx_translation(model: Model, t) -> '_edkern.MonomialAction':
     '''A translation as a kernel action (no local part).'''
-    sites, dim = model.size_of_unit_cell, model.physical_dim
-    identity = np.tile(np.arange(dim), sites).tolist()
-    return _edkern.MonomialAction(model._translation_perm(t).perm.astype(int).tolist(),
-                                  identity, [1.0 + 0.0j] * (sites * dim))
-
-
-def cxx_from(model: Model, action) -> '_edkern.MonomialAction':
-    '''A Python monomial action in the kernel's representation.'''
-    sites, dim = model.size_of_unit_cell, model.physical_dim
-    perm = np.tile(np.arange(dim), sites)
-    phase = np.ones(sites * dim, dtype=complex)
-    for i in range(sites):
-        if action.local[i] is not None:
-            p, q = action.local[i]
-            perm[i * dim:(i + 1) * dim] = p
-            phase[i * dim:(i + 1) * dim] = q
-    return _edkern.MonomialAction(action.site.perm.astype(int).tolist(),
-                                  perm.tolist(), phase.tolist())
-
-
-def cxx_hilbert(model: Model, index: int) -> '_edkern.MonomialAction':
-    '''One point-group action of the model, in the kernel's representation.'''
-    return cxx_from(model, model.hilbert[index])
+    return monomial_of(model, model._translation_perm(t),
+                               [None] * model.size_of_unit_cell)
 
 
 def cxx_action(model: Model, op) -> '_edkern.MonomialAction':
     '''The kernel action of a point-group operation of the model.'''
-    arr = np.asarray(op, dtype=float)
-    for index, action in enumerate(model.actions):
-        if np.allclose(action.rotation, arr):
-            return cxx_hilbert(model, index)
-    raise ValueError('the operation is not part of the model')
+    element = int(op) if isinstance(op, (int, np.integer)) else model.point_group.index(op)
+    return monomial_of(model, model.on_sites(element),
+                       [model.on_locals(element, site)
+                        for site in range(model.size_of_unit_cell)])
 
 
 def to_scipy(matrix) -> csr_matrix:
@@ -156,17 +112,7 @@ def to_scipy(matrix) -> csr_matrix:
 # ── the checks ────────────────────────────────────────────────────────────────
 
 def sector_of(model: Model, sztot, k: tuple[int, ...]):
-    '''
-    The orbit labels, character and adapted vectors of one sector.
-
-    Args:
-        model: the model.
-        sztot: total charge, or None.
-        k: the momentum label.
-    Returns:
-        ``(basis, sector, characters, vectors)`` for the trivial irrep, which is
-        all a test of the operator needs.
-    '''
+    '''The orbit labels, character and adapted vectors of one sector. Args: model: the model. sztot: total charge, or None. k: the momentum label. Returns: ``(basis, sector, characters, vectors)`` for the trivial irrep, which is all a test of the operator needs.'''
     basis = cxx_basis(model, sztot)
     translations = [cxx_translation(model, t) for t in model.tr_group]
     characters = [complex(model.tr_group.character(k, t)) for t in model.tr_group]
@@ -180,13 +126,7 @@ def sector_of(model: Model, sztot, k: tuple[int, ...]):
 
 def test_term_by_term(model: Model, sztot, label: str, tol: float = 1e-10,
                       verbose: bool = True) -> bool:
-    '''
-    The sector's block is the restriction of the Hamiltonian.
-
-    The block is built directly from the character; the test forms the same object
-    densely, ``X^T H X``, from the adapted vectors written out in the computational
-    basis.
-    '''
+    '''The sector's block is the restriction of the Hamiltonian. The block is built directly from the character; the test forms the same object densely, ``X^T H X``, from the adapted vectors written out in the computational basis.'''
     basis, sector, characters, vectors = sector_of(model, sztot, (0, 0))
     block = to_scipy(_edkern.sector_block(basis, cxx_couplings(model), sector, characters,
                                           vectors)).toarray()
@@ -195,8 +135,7 @@ def test_term_by_term(model: Model, sztot, label: str, tol: float = 1e-10,
     worst = float(np.max(np.abs(block - projected)))
     ok = worst < tol
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  {label} sector block: built from the character "
-              f"against the dense restriction, max difference {worst:.1e}")
+        print(f"  {'✓' if ok else 'FAIL'}  {label} sector block: built from the character against the dense restriction, max difference {worst:.1e}")
     return ok
 
 
@@ -217,7 +156,7 @@ def test_sector_blocks(model: Model, sztot, label: str, tol: float = 1e-9,
         if sector.orbits == 0:
             continue
         little_group, _ = model.little_group(k)
-        ops = list(little_group)
+        ops = list(little_group.group)
         if len(ops) == 1:
             identity = _edkern.PhasedPermutation(list(range(sector.orbits)),
                                                 [1.0 + 0.0j] * sector.orbits)
@@ -226,10 +165,12 @@ def test_sector_blocks(model: Model, sztot, label: str, tol: float = 1e-9,
             actions = [_edkern.action_on_orbits(basis, sector, cxx_action(model, op),
                                                 characters) for op in ops]
             pieces = []
-            for alpha in little_group.all_irrps():
-                characters_alpha = [little_group.character(alpha, op) for op in ops]
+            for alpha in little_group.group.all_irrps():
+                characters_alpha = [little_group.group.character(alpha, op)
+                                    for op in ops]
                 vectors = _edkern.projected_basis(actions, characters_alpha,
-                                                 little_group.irrep_dim(alpha), sector.orbits)
+                                                 little_group.group.irrep_dim(alpha),
+                                                 sector.orbits)
                 if vectors.vectors() > 0:
                     pieces.append((alpha, vectors))
         for _, vectors in pieces:
@@ -245,9 +186,7 @@ def test_sector_blocks(model: Model, sztot, label: str, tol: float = 1e-9,
                     if len(merged) == len(dense) else float('inf'))
     ok = worst_block < tol and worst_energy < tol
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  {label} sectors: {len(merged)} eigenvalues over "
-              f"all (k, alpha), max |dE| {worst_energy:.1e}, "
-              f"|block - X^T H X| {worst_block:.1e}")
+        print(f"  {'✓' if ok else 'FAIL'}  {label} sectors: {len(merged)} eigenvalues over all (k, alpha), max |dE| {worst_energy:.1e}, |block - X^T H X| {worst_block:.1e}")
     return ok
 
 
@@ -273,20 +212,12 @@ def test_lanczos(model: Model, sztot, label: str, tol: float = 1e-8,
         refused = True
     ok = worst < tol and refused
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  {label} Lanczos: {count} lowest distinct levels of a "
-              f"{block.rows}-dimensional block, max difference {worst:.1e}; unconverged run "
-              f"refused {refused}")
+        print(f"  {'✓' if ok else 'FAIL'}  {label} Lanczos: {count} lowest distinct levels of a {block.rows}-dimensional block, max difference {worst:.1e}; unconverged run refused {refused}")
     return ok
 
 
 def test_thread_exception(verbose: bool = True) -> bool:
-    """
-    A worker exception is rethrown as a Python exception, not a terminate.
-
-    The action and character disagree with the rank they predict, so the
-    isotypic construction raises; with several workers the old parallel range
-    killed the process instead.
-    """
+    """A worker exception is rethrown as a Python exception, not a terminate. The action and character disagree with the rank they predict, so the isotypic construction raises; with several workers the old parallel range killed the process instead."""
     identity = _edkern.PhasedPermutation(list(range(4)), [1.0 + 0.0j] * 4)
     refused = 0
     for threads in (1, 4):
@@ -297,20 +228,13 @@ def test_thread_exception(verbose: bool = True) -> bool:
             refused += 1
     ok = refused == 2
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  worker exception is a Python RuntimeError "
-              f"for 1 and 4 threads ({refused}/2)")
+        print(f"  {'✓' if ok else 'FAIL'}  worker exception is a Python RuntimeError for 1 and 4 threads ({refused}/2)")
     return ok
 
 
 def test_row_projection(model: Model, sztot, label: str, tol: float = 1e-9,
                         verbose: bool = True) -> bool:
-    """
-    The row projector halves a two-dimensional irrep's block.
-
-    The isotypic block of a two-dimensional irrep is the direct sum of two
-    identical blocks; projecting onto the first row of the irrep matrices gives
-    one of them.  The test compares the dimensions and the spectra.
-    """
+    """The row projector halves a two-dimensional irrep's block. The isotypic block of a two-dimensional irrep is the direct sum of two identical blocks; projecting onto the first row of the irrep matrices gives one of them. The test compares the dimensions and the spectra."""
     basis = cxx_basis(model, sztot)
     couplings = cxx_couplings(model)
     translations = [cxx_translation(model, t) for t in model.tr_group]
@@ -319,19 +243,21 @@ def test_row_projection(model: Model, sztot, label: str, tol: float = 1e-9,
     characters = [complex(model.tr_group.character(k, t)) for t in model.tr_group]
     sector = _edkern.sector_subset(orbits, characters)
     little, _ = model.little_group(k)
-    ops = list(little)
+    ops = list(little.group)
     actions = [_edkern.action_on_orbits(basis, sector, cxx_action(model, op), characters)
                for op in ops]
     checked = 0
     worst = 0.0
     halves = True
-    for alpha in little.all_irrps():
-        if little.irrep_dim(alpha) != 2:
+    for alpha in little.group.all_irrps():
+        if little.group.irrep_dim(alpha) != 2:
             continue
         full = _edkern.projected_basis(
-            actions, [complex(little.character(alpha, op)) for op in ops], 2, sector.orbits)
+            actions, [complex(little.group.character(alpha, op)) for op in ops],
+            2, sector.orbits)
         row = _edkern.projected_basis(
-            actions, [complex(value) for value in little.irrep_row(alpha)], 2, sector.orbits)
+            actions, [complex(value) for value in little.group.irrep_row(alpha)],
+            2, sector.orbits)
         halves &= row.vectors() * 2 == full.vectors()
         full_block = to_scipy(_edkern.sector_block(
             basis, couplings, sector, characters, full)).toarray()
@@ -344,9 +270,7 @@ def test_row_projection(model: Model, sztot, label: str, tol: float = 1e-9,
         checked += 1
     ok = checked > 0 and halves and worst < tol
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  {label} row projection: {checked} doublet "
-              f"irreps, block halves {halves}, doubled row spectrum matches the "
-              f"isotypic block (max deviation {worst:.1e})")
+        print(f"  {'✓' if ok else 'FAIL'}  {label} row projection: {checked} doublet irreps, block halves {halves}, doubled row spectrum matches the isotypic block (max deviation {worst:.1e})")
     return ok
 
 
@@ -363,8 +287,7 @@ def test_cache_consistency(model: Model, sztot, label: str, tol: float = 1e-8,
                                                     - np.asarray(free[key])))))
         ok = worst < tol
     if verbose:
-        print(f"  {'✓' if ok else 'FAIL'}  {label} cache paths: block and matrix-free "
-              f"agree, max difference {worst:.1e}")
+        print(f"  {'✓' if ok else 'FAIL'}  {label} cache paths: block and matrix-free agree, max difference {worst:.1e}")
     return ok
 
 
@@ -372,32 +295,42 @@ def main():
     if _edkern is None:
         print('  skipped: the C++ kernel is not built (python cpp/build.py)')
         sys.exit(0)
-    results = [test_thread_exception()]
-    for label, builder, sztot in [('3x3 square, D4', lambda: heisenberg(3, twod.D4()), None),
-                                  ('3x3 triangular, D6',
-                                   lambda: heisenberg(3, twod.D6(), T1, T2), None)]:
-        model = builder()
-        print(f'── {label} ──')
-        results.append(test_term_by_term(model, sztot, label))
-        results.append(test_sector_blocks(model, sztot, label))
-        results.append(test_lanczos(model, sztot, label))
-        if label == '3x3 square, D4':
-            results.append(test_row_projection(model, sztot, label))
-            results.append(test_cache_consistency(model, sztot, label))
-        print()
+    square = heisenberg(3, twod.D4())
+    triangular = heisenberg(3, twod.D6(), T1, T2)
     # a real Hamiltonian is symmetric, so H and H^T are the same matrix; this one
     # separates the two paths, and it separates the block from its transpose
     ring = complex_ring(8)
-    print('── 8-site ring, complex hopping ──')
-    results.append(test_term_by_term(ring, 3, '8-site ring'))
-    results.append(test_sector_blocks(ring, 3, '8-site ring'))
-    results.append(test_cache_consistency(ring, 3, '8-site ring'))
-    print()
-    if not all(results):
-        print('TEST FAILED.')
+    models = [('3x3 square, D4', square, None),
+              ('3x3 triangular, D6', triangular, None),
+              ('8-site ring', ring, 3)]
+
+    def run(check, only=None):
+        ok = True
+        for label, model, sztot in models:
+            if only is not None and label not in only:
+                continue
+            ok = check(model, sztot, label, verbose=False) and ok
+        return ok
+
+    checks = [
+        ('term by term', lambda: run(test_term_by_term)),
+        ('sector blocks', lambda: run(test_sector_blocks)),
+        ('lanczos', lambda: run(test_lanczos,
+                                only=('3x3 square, D4', '3x3 triangular, D6'))),
+        ('row projection',
+         lambda: test_row_projection(square, None, '3x3 square, D4', verbose=False)),
+        ('cache consistency',
+         lambda: run(test_cache_consistency, only=('3x3 square, D4', '8-site ring'))),
+        ('thread exception', lambda: test_thread_exception(verbose=False)),
+    ]
+    ok = True
+    for name, check in checks:
+        passed = check()
+        print(f"  {'✓' if passed else 'FAIL'}  {name}")
+        ok = ok and passed
+    if not ok:
         sys.exit(1)
     print('All C++ sector tests passed.')
-
 
 if __name__ == '__main__':
     main()

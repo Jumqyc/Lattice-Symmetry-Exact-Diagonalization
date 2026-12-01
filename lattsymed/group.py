@@ -1,27 +1,4 @@
-'''
-Finite groups as integer-indexed multiplication tables.
-
-An element of a group is an integer ``0 .. n-1``.  The multiplication table is
-the only data the group keeps: the identity, the inverse, the conjugacy classes
-and the irreducible characters are all read from it.  The concrete objects an
-element stands for -- a rotation matrix, a site permutation, a monomial local
-action -- belong to a *realization* of the group, and this module knows nothing
-about them.
-
-The character table is computed numerically from the class algebra.  The class
-multiplication constants ``a[i][j][k]`` count, for a fixed ``z`` in class ``k``,
-the pairs ``(x, y)`` with ``x`` in class ``i``, ``y`` in class ``j`` and
-``xy = z``; they are integers.  The matrices that multiply by a class sum
-commute, so a random real combination of them has one eigenvector per
-irreducible representation, and the eigenvalue of the class sum is
-``|C_i| chi(g_i) / d``.  The dimension follows from the row orthogonality of the
-characters, and the character follows from the eigenvalue and the dimension.
-
-The labels the table is written for are canonical (``'0'``, ``'1'``, ...); a
-realization that has conventional names for its irreps renames the rows.  The
-numeric table is the one source of truth: nothing here reads a hand-written
-table.
-'''
+'''Finite groups as integer-indexed multiplication tables. An element of a group is an integer ``0 .. n-1``. The multiplication table is the only data the group keeps: the identity, the inverse, the conjugacy classes and the irreducible characters are all read from it. The concrete objects an element stands for -- a rotation matrix, a site permutation, a monomial local action -- belong to a *realization* of the group, and this module knows nothing about them. The character table is computed numerically from the class algebra. The class multiplication constants ``a[i][j][k]`` count, for a fixed ``z`` in class ``k``, the pairs ``(x, y)`` with ``x`` in class ``i``, ``y`` in class ``j`` and ``xy = z``; they are integers. The matrices that multiply by a class sum commute, so a random real combination of them has one eigenvector per irreducible representation, and the eigenvalue of the class sum is ``|C_i| chi(g_i) / d``. The dimension follows from the row orthogonality of the characters, and the character follows from the eigenvalue and the dimension. The labels the table is written for are canonical (``'0'``, ``'1'``, ...); a realization that has conventional names for its irreps renames the rows. The numeric table is the one source of truth: nothing here reads a hand-written table.'''
 
 from __future__ import annotations
 
@@ -36,20 +13,7 @@ _CHARACTER_TOL = 1e-6
 def _multiply_table(elements: Sequence[object],
                     multiply: Callable[[object, object], object],
                     key: Callable[[object], object]) -> np.ndarray:
-    '''
-    The multiplication table of a list of concrete elements.
-
-    Args:
-        elements: the elements, one per index; they must be distinct.
-        multiply: the group law on the concrete elements.
-        key: a hashable canonical key of one concrete element.
-    Returns:
-        An ``(n, n)`` integer array; entry ``[i, j]`` is the index of
-        ``elements[i] * elements[j]``.
-    Raises:
-        ValueError: if two elements have the same key, or if the list is not
-            closed under *multiply*.
-    '''
+    '''The multiplication table of a list of concrete elements. Args: elements: the elements, one per index; they must be distinct. multiply: the group law on the concrete elements. key: a hashable canonical key of one concrete element. Returns: An ``(n, n)`` integer array; entry ``[i, j]`` is the index of ``elements[i] * elements[j]``. Raises: ValueError: if two elements have the same key, or if the list is not closed under *multiply*.'''
     index: dict[object, int] = {}
     for position, element in enumerate(elements):
         token = key(element)
@@ -62,8 +26,7 @@ def _multiply_table(elements: Sequence[object],
             token = key(multiply(first, second))
             if token not in index:
                 raise ValueError(
-                    f"the list of elements is not closed: the product of the elements "
-                    f"{i} and {j} is not in it")
+                    f"the list of elements is not closed: the product of the elements {i} and {j} is not in it")
             table[i, j] = index[token]
     return table
 
@@ -72,22 +35,7 @@ def group_from_elements(elements: Sequence[object],
                         multiply: Callable[[object, object], object],
                         key: Callable[[object], object]
                         ) -> tuple['FiniteGroup', tuple[object, ...]]:
-    '''
-    The group of an explicit, closed list of concrete elements.
-
-    The order of the list is the order of the integer elements of the group, so
-    a caller that already has its elements in a conventional order keeps it.
-
-    Args:
-        elements: the elements of the group, one per index, distinct.
-        multiply: the group law on the concrete elements.
-        key: a hashable canonical key of one concrete element.
-    Returns:
-        ``(group, elements)``: the group, and the concrete elements in element
-        order (the input, as a tuple).
-    Raises:
-        ValueError: if the list repeats an element or is not closed.
-    '''
+    '''The group of an explicit, closed list of concrete elements. The order of the list is the order of the integer elements of the group, so a caller that already has its elements in a conventional order keeps it. Args: elements: the elements of the group, one per index, distinct. multiply: the group law on the concrete elements. key: a hashable canonical key of one concrete element. Returns: ``(group, elements)``: the group, and the concrete elements in element order (the input, as a tuple). Raises: ValueError: if the list repeats an element or is not closed.'''
     table = _multiply_table(elements, multiply, key)
     return FiniteGroup(table), tuple(elements)
 
@@ -96,23 +44,7 @@ def group_from_generators(generators: Sequence[object],
                           multiply: Callable[[object, object], object],
                           key: Callable[[object], object]
                           ) -> tuple['FiniteGroup', tuple[object, ...]]:
-    '''
-    The finite group generated by *generators*, by closure.
-
-    Every new element is multiplied with every element known when it is taken
-    off the queue, on both sides, so every ordered pair of the closure is
-    reached once and the enumeration terminates.
-
-    Args:
-        generators: concrete objects that generate the group.
-        multiply: the group law on the concrete elements.
-        key: a hashable canonical key of one concrete element.
-    Returns:
-        ``(group, elements)``: the group, and its concrete elements in the order
-        the closure found them (generators first).
-    Raises:
-        ValueError: if the closure repeats an element or does not close.
-    '''
+    '''The finite group generated by *generators*, by closure. Every new element is multiplied with every element known when it is taken off the queue, on both sides, so every ordered pair of the closure is reached once and the enumeration terminates. Args: generators: concrete objects that generate the group. multiply: the group law on the concrete elements. key: a hashable canonical key of one concrete element. Returns: ``(group, elements)``: the group, and its concrete elements in the order the closure found them (generators first). Raises: ValueError: if the closure repeats an element or does not close.'''
     elements: list[object] = []
     index: dict[object, int] = {}
     queue: list[int] = []
@@ -136,21 +68,7 @@ def group_from_generators(generators: Sequence[object],
 
 
 def _clean(values: np.ndarray) -> np.ndarray:
-    '''
-    Snap the numeric character values to the exact values they approximate.
-
-    A character is a sum of roots of unity, hence an algebraic integer: a value
-    that is numerically zero is zero, and a value that is numerically an integer
-    is that integer.  The other values (roots of unity, ``2 cos(2 pi j / n)``)
-    stay as the numbers the eigen-decomposition produced.  This keeps a
-    character that should vanish from leaving a 1e-16 residue in the projected
-    block, which would otherwise make the block's sparsity depend on rounding.
-
-    Args:
-        values: one irrep's characters, one per class.
-    Returns:
-        The same values with the exact zeros and integers restored.
-    '''
+    '''Snap the numeric character values to the exact values they approximate. A character is a sum of roots of unity, hence an algebraic integer: a value that is numerically zero is zero, and a value that is numerically an integer is that integer. The other values (roots of unity, ``2 cos(2 pi j / n)``) stay as the numbers the eigen-decomposition produced. This keeps a character that should vanish from leaving a 1e-16 residue in the projected block, which would otherwise make the block's sparsity depend on rounding. Args: values: one irrep's characters, one per class. Returns: The same values with the exact zeros and integers restored.'''
     cleaned = np.array(values, dtype=complex)
     cleaned[np.abs(cleaned) < 1e-12] = 0.0
     real = np.real(cleaned)
@@ -160,24 +78,10 @@ def _clean(values: np.ndarray) -> np.ndarray:
 
 
 class FiniteGroup:
-    '''
-    A finite group whose elements are the integers ``0 .. n-1``.
-
-    The multiplication table is the only data; everything else is derived from
-    it.  The group is immutable: the table is validated once, and the classes
-    and the character table are computed once and kept.
-    '''
+    '''A finite group whose elements are the integers ``0 .. n-1``. The multiplication table is the only data; everything else is derived from it. The group is immutable: the table is validated once, and the classes and the character table are computed once and kept.'''
 
     def __init__(self, table: np.ndarray):
-        '''
-        Args:
-            table: the multiplication table, an ``(n, n)`` array of integers;
-                entry ``[i, j]`` is the element ``i * j``.
-        Raises:
-            ValueError: if the table is not the table of a group -- if a row is
-                not a permutation, if there is no identity, if an element has no
-                inverse, or if the multiplication is not associative.
-        '''
+        '''Args: table: the multiplication table, an ``(n, n)`` array of integers; entry ``[i, j]`` is the element ``i * j``. Raises: ValueError: if the table is not the table of a group -- if a row is not a permutation, if there is no identity, if an element has no inverse, or if the multiplication is not associative.'''
         self._table = np.asarray(table, dtype=int)
         self._check_table()
         self._order = self._table.shape[0]
@@ -190,33 +94,22 @@ class FiniteGroup:
     # ── validation ──────────────────────────────────────────────────────────
 
     def _check_table(self) -> None:
-        '''
-        Check that the array is the multiplication table of a group.
-
-        Raises:
-            ValueError: if a row is not a permutation of ``0 .. n-1``, if there
-                is no identity, if an element has no inverse, or if the product
-                is not associative.
-        '''
+        '''Check that the array is the multiplication table of a group. Raises: ValueError: if a row is not a permutation of ``0 .. n-1``, if there is no identity, if an element has no inverse, or if the product is not associative.'''
         table = self._table
         if table.ndim != 2 or table.shape[0] != table.shape[1] or table.shape[0] == 0:
-            raise ValueError(f"the multiplication table must be square and non-empty, "
-                             f"got shape {table.shape}")
+            raise ValueError(f"the multiplication table must be square and non-empty, got shape {table.shape}")
         order = table.shape[0]
         expected = np.arange(order)
         for row in range(order):
             if not np.array_equal(np.sort(table[row]), expected):
-                raise ValueError(f"row {row} of the table is not a permutation of the "
-                                 f"elements: it is not the table of a group")
+                raise ValueError(f"row {row} of the table is not a permutation of the elements: it is not the table of a group")
             if not np.array_equal(np.sort(table[:, row]), expected):
-                raise ValueError(f"column {row} of the table is not a permutation of the "
-                                 f"elements: it is not the table of a group")
+                raise ValueError(f"column {row} of the table is not a permutation of the elements: it is not the table of a group")
         for i in range(order):
             for j in range(order):
                 if not np.array_equal(table[table[i, j]], table[i][table[j]]):
                     raise ValueError(
-                        f"the multiplication is not associative at ({i}, {j}): the table "
-                        f"is not the table of a group")
+                        f"the multiplication is not associative at ({i}, {j}): the table is not the table of a group")
 
     def _find_identity(self) -> int:
         '''The index of the identity element.'''
@@ -233,8 +126,7 @@ class FiniteGroup:
             if self._table[element, candidate] == self._identity and \
                     self._table[candidate, element] == self._identity:
                 return candidate
-        raise ValueError(f"the element {element} has no inverse: the table is not the "
-                         f"table of a group")
+        raise ValueError(f"the element {element} has no inverse: the table is not the table of a group")
 
     # ── the group ───────────────────────────────────────────────────────────
 
@@ -249,35 +141,15 @@ class FiniteGroup:
         return self._identity
 
     def multiply(self, first: int, second: int) -> int:
-        '''
-        The product ``first * second``.
-
-        Args:
-            first: an element.
-            second: an element.
-        Returns:
-            The index of the product.
-        '''
+        '''The product ``first * second``. Args: first: an element. second: an element. Returns: The index of the product.'''
         return int(self._table[first, second])
 
     def inverse(self, element: int) -> int:
-        '''
-        The inverse of *element*.
-
-        Args:
-            element: an element.
-        Returns:
-            The index of its inverse.
-        '''
+        '''The inverse of *element*. Args: element: an element. Returns: The index of its inverse.'''
         return int(self._inverse[element])
 
     def classes(self) -> list[list[int]]:
-        '''
-        The conjugacy classes, the identity's class first.
-
-        Returns:
-            One sorted list of element indices per class.
-        '''
+        '''The conjugacy classes, the identity's class first. Returns: One sorted list of element indices per class.'''
         if self._classes is None:
             order = self._order
             seen = np.zeros(order, dtype=bool)
@@ -302,104 +174,43 @@ class FiniteGroup:
         return self._classes
 
     def class_of(self) -> np.ndarray:
-        '''
-        The class of every element.
-
-        Returns:
-            An array of length ``order``; entry ``i`` is the class of element ``i``.
-        '''
+        '''The class of every element. Returns: An array of length ``order``; entry ``i`` is the class of element ``i``.'''
         if self._class_of is None:
             self.classes()
         return self._class_of
 
     def class_sizes(self) -> np.ndarray:
-        '''
-        The size of every conjugacy class.
-
-        Returns:
-            An array of length ``len(classes())``.
-        '''
+        '''The size of every conjugacy class. Returns: An array of length ``len(classes())``.'''
         return np.array([len(members) for members in self.classes()], dtype=int)
 
     # ── the character table ─────────────────────────────────────────────────
 
     def character_table(self) -> dict[str, np.ndarray]:
-        '''
-        The character of every irrep at every element.
-
-        Returns:
-            A dict from a canonical irrep label to an array of length ``order``;
-            entry ``i`` is the character of the irrep at element ``i``.  The
-            labels are ``'0'``, ``'1'``, ... in a deterministic order: by
-            dimension, then by the character values themselves.  A realization
-            with conventional names renames the rows; the numbers are the same.
-        '''
+        '''The character of every irrep at every element. Returns: A dict from a canonical irrep label to an array of length ``order``; entry ``i`` is the character of the irrep at element ``i``. The labels are ``'0'``, ``'1'``, ... in a deterministic order: by dimension, then by the character values themselves. A realization with conventional names renames the rows; the numbers are the same.'''
         if self._characters is None:
             self._characters = self._compute_characters()
         return self._characters
 
     def irrep_labels(self) -> list[str]:
-        '''
-        The labels of the character table, in the table's order.
-
-        Returns:
-            The labels.
-        '''
+        '''The labels of the character table, in the table's order. Returns: The labels.'''
         return list(self.character_table())
 
     def irrep_dim(self, label: str) -> int:
-        '''
-        The dimension of one irrep, i.e. its character at the identity.
-
-        Args:
-            label: an irrep label.
-        Returns:
-            The dimension.
-        Raises:
-            ValueError: if *label* is not a label of this group.
-        '''
+        '''The dimension of one irrep, i.e. its character at the identity. Args: label: an irrep label. Returns: The dimension. Raises: ValueError: if *label* is not a label of this group.'''
         characters = self.character_table()
         if label not in characters:
-            raise ValueError(f"unknown irreducible representation {label!r}; the labels "
-                             f"are {list(characters)}")
+            raise ValueError(f"unknown irreducible representation {label!r}; the labels are {list(characters)}")
         return int(round(float(np.real(characters[label][self._identity]))))
 
     def character(self, label: str, element: int) -> complex:
-        '''
-        The character of one irrep at one element.
-
-        Args:
-            label: an irrep label.
-            element: an element index.
-        Returns:
-            The character.
-        Raises:
-            ValueError: if *label* is not a label of this group.
-        '''
+        '''The character of one irrep at one element. Args: label: an irrep label. element: an element index. Returns: The character. Raises: ValueError: if *label* is not a label of this group.'''
         characters = self.character_table()
         if label not in characters:
-            raise ValueError(f"unknown irreducible representation {label!r}; the labels "
-                             f"are {list(characters)}")
+            raise ValueError(f"unknown irreducible representation {label!r}; the labels are {list(characters)}")
         return complex(characters[label][element])
 
     def _compute_characters(self) -> dict[str, np.ndarray]:
-        '''
-        Compute the character table from the class algebra.
-
-        The class multiplication constants are integers; the matrices ``M_i``
-        that multiply by the sum of class ``i`` commute and are simultaneously
-        diagonalizable, and their common eigenvectors are the irreps.  The
-        eigenvalue of ``M_i`` in an irrep is ``|C_i| chi(g_i) / d``, so the
-        character follows once the dimension is known, and the dimension follows
-        from the orthogonality of the characters.
-
-        Returns:
-            The character of every irrep at every element, keyed by canonical
-            label.
-        Raises:
-            RuntimeError: if the numeric table does not pass the orthogonality
-                and identity checks.
-        '''
+        '''Compute the character table from the class algebra. The class multiplication constants are integers; the matrices ``M_i`` that multiply by the sum of class ``i`` commute and are simultaneously diagonalizable, and their common eigenvectors are the irreps. The eigenvalue of ``M_i`` in an irrep is ``|C_i| chi(g_i) / d``, so the character follows once the dimension is known, and the dimension follows from the orthogonality of the characters. Returns: The character of every irrep at every element, keyed by canonical label. Raises: RuntimeError: if the numeric table does not pass the orthogonality and identity checks.'''
         order = self._order
         classes = self.classes()
         class_of = self.class_of()
@@ -444,8 +255,7 @@ class FiniteGroup:
             if consistent:
                 break
         else:
-            raise RuntimeError("the character table did not separate: no random "
-                               "combination of the class sums has one eigenvector per irrep")
+            raise RuntimeError("the character table did not separate: no random combination of the class sums has one eigenvector per irrep")
 
         # one irrep per distinct eigenvalue vector; the multiplicity of an irrep in
         # the regular representation makes the same vector appear d^2 times
@@ -454,8 +264,7 @@ class FiniteGroup:
             if not any(np.allclose(row, known, atol=1e-6) for known in irreps):
                 irreps.append(row)
         if len(irreps) != count:
-            raise RuntimeError(f"the class algebra gave {len(irreps)} irreps for {count} "
-                               f"classes: the numeric character table is inconsistent")
+            raise RuntimeError(f"the class algebra gave {len(irreps)} irreps for {count} classes: the numeric character table is inconsistent")
 
         rows: list[tuple[int, np.ndarray]] = []
         for eigenvalue in irreps:
@@ -463,12 +272,10 @@ class FiniteGroup:
             dimension = np.sqrt(order / norm)
             rounded = int(round(dimension))
             if abs(dimension - rounded) > 1e-5:
-                raise RuntimeError(f"the irrep dimension came out as {dimension}, not an "
-                                   f"integer: the numeric character table is inconsistent")
+                raise RuntimeError(f"the irrep dimension came out as {dimension}, not an integer: the numeric character table is inconsistent")
             characters = _clean(eigenvalue * rounded / sizes)
             if abs(characters[0] - rounded) > 1e-5:
-                raise RuntimeError("an irrep's character at the identity is not its "
-                                   "dimension: the numeric character table is inconsistent")
+                raise RuntimeError("an irrep's character at the identity is not its dimension: the numeric character table is inconsistent")
             rows.append((rounded, characters))
         rows.sort(key=lambda item: (item[0],
                                     tuple(np.round(np.real(item[1]), 6)),
@@ -494,78 +301,9 @@ class FiniteGroup:
 
     def projective_character_table(self, exponents: np.ndarray,
                                    order: int) -> dict[str, np.ndarray]:
-        '''
-        The character table of the projective representations with a 2-cocycle.
-
-        The cocycle is ``omega(g, h) = exp(2 pi i exponents[g, h] / order)``, and
-        the projective characters are the characters of the representations that
-        obey ``D(g) D(h) = omega(g, h) D(g h)`` -- in one dimension
-        ``chi(g) chi(h) = omega(g, h) chi(g h)``, in general the twisted
-        orthogonality relations.
-
-        The table is computed from the central extension ``Z_order x_omega G``:
-        its elements are ``(g, m)`` with
-        ``(g, m)(h, n) = (g h, m + n + exponents[g, h])``, the irreps whose
-        central element acts as ``exp(2 pi i / order)`` are the projective ones,
-        and their characters restricted to ``(g, 0)`` are the projective
-        characters.  The extension is an ordinary finite group, so its table is
-        the numeric one.
-
-        The exponents are reduced to the exact order of the subgroup the cocycle
-        generates; a trivial cocycle gives the ordinary table.
-
-        Args:
-            exponents: ``(n, n)`` integer array; entry ``[g, h]`` is the exponent
-                of the cocycle, modulo *order*.
-            order: the modulus the exponents are given in; it has to be a
-                multiple of the order of the cocycle's values.
-        Returns:
-            Canonical label -> the projective character of every element.
-        Raises:
-            ValueError: if the shape is wrong, or if the exponents do not
-                satisfy the cocycle condition
-                ``omega(g, h) omega(gh, k) = omega(h, k) omega(g, hk)``.
-            RuntimeError: if the extension does not produce the projective table
-                (which cannot happen for a valid cocycle).
-        '''
-        from math import gcd
-
-        count = self._order
-        exponents = np.asarray(exponents, dtype=int) % order
-        if exponents.shape != (count, count):
-            raise ValueError(f"the cocycle has to be indexed by the group's elements: "
-                             f"expected shape {(count, count)}, got {exponents.shape}")
-        # the exact order of the subgroup the cocycle generates
-        divisor = order
-        for value in exponents.ravel():
-            divisor = gcd(divisor, int(value))
-        exact = order // divisor
-        if exact == 1:
-            return self.character_table()
-        exponents = (exponents // divisor) % exact
-        # the cocycle condition, in the exponents mod exact
-        for first in range(count):
-            for second in range(count):
-                product = self.multiply(first, second)
-                for third in range(count):
-                    left = (exponents[first, second]
-                            + exponents[product, third]) % exact
-                    right = (exponents[second, third]
-                             + exponents[first, self.multiply(second, third)]) % exact
-                    if left != right:
-                        raise ValueError(
-                            f"the exponents are not a cocycle: at ({first}, {second}, "
-                            f"{third}) the two sides differ")
-
-        elements = [(element, phase) for element in range(count) for phase in range(exact)]
-
-        def multiply(first, second):
-            return (self.multiply(first[0], second[0]),
-                    (first[1] + second[1] + int(exponents[first[0], second[0]])) % exact)
-
-        extension, _ = group_from_elements(elements, multiply, lambda element: element)
+        '''The character table of the projective representations with a 2-cocycle. The cocycle is ``omega(g, h) = exp(2 pi i exponents[g, h] / order)``, and the projective characters are the characters of the representations that obey ``D(g) D(h) = omega(g, h) D(g h)`` -- in one dimension ``chi(g) chi(h) = omega(g, h) chi(g h)``, in general the twisted orthogonality relations. The table is computed from the central extension ``Z_order x_omega G``: its elements are ``(g, m)`` with ``(g, m)(h, n) = (g h, m + n + exponents[g, h])``, the irreps whose central element acts as ``exp(2 pi i / order)`` are the projective ones, and their characters restricted to ``(g, 0)`` are the projective characters. The extension is an ordinary finite group, so its table is the numeric one. The exponents are reduced to the exact order of the subgroup the cocycle generates; a trivial cocycle gives the ordinary table. Args: exponents: ``(n, n)`` integer array; entry ``[g, h]`` is the exponent of the cocycle, modulo *order*. order: the modulus the exponents are given in; it has to be a multiple of the order of the cocycle's values. Returns: Canonical label -> the projective character of every element. Raises: ValueError: if the shape is wrong, or if the exponents do not satisfy the cocycle condition ``omega(g, h) omega(gh, k) = omega(h, k) omega(g, hk)``. RuntimeError: if the extension does not produce the projective table (which cannot happen for a valid cocycle).'''
+        extension, central, exact = central_extension(self, exponents, order)
         table = extension.character_table()
-        central = self._identity * exact + 1
         generator = np.exp(2j * np.pi / exact)
         rows: list[tuple[int, np.ndarray]] = []
         for characters in table.values():
@@ -573,10 +311,10 @@ class FiniteGroup:
             if abs(complex(characters[central]) - dimension * generator) > 1e-6:
                 continue
             rows.append((dimension, np.array([characters[element * exact]
-                                              for element in range(count)], dtype=complex)))
-        if sum(dimension * dimension for dimension, _ in rows) != count:
-            raise RuntimeError("the central extension did not give the projective table: "
-                               "the cocycle's exact order is not the one of its values")
+                                              for element in range(self._order)],
+                                             dtype=complex)))
+        if sum(dimension * dimension for dimension, _ in rows) != self._order:
+            raise RuntimeError("the central extension did not give the projective table: the cocycle's exact order is not the one of its values")
         rows.sort(key=lambda item: (item[0],
                                     tuple(np.round(np.real(item[1]), 6)),
                                     tuple(np.round(np.imag(item[1]), 6))))
@@ -585,17 +323,7 @@ class FiniteGroup:
     # ── subgroups ───────────────────────────────────────────────────────────
 
     def right_coset_representatives(self, elements: Sequence[int]) -> list[int]:
-        '''
-        One element index per right coset of the subgroup *elements*.
-
-        Args:
-            elements: element indices that form a subgroup; the order is the
-                subgroup's own element order.
-        Returns:
-            One parent element per right coset ``H g``, in element order.
-        Raises:
-            ValueError: if *elements* is not a subgroup.
-        '''
+        '''One element index per right coset of the subgroup *elements*. Args: elements: element indices that form a subgroup; the order is the subgroup's own element order. Returns: One parent element per right coset ``H g``, in element order. Raises: ValueError: if *elements* is not a subgroup.'''
         self.subgroup(elements)                     # validates the subgroup
         members = [int(element) for element in elements]
         seen: set[frozenset[int]] = set()
@@ -608,19 +336,7 @@ class FiniteGroup:
         return representatives
 
     def subgroup(self, elements: Sequence[int]) -> tuple['FiniteGroup', np.ndarray]:
-        '''
-        The subgroup generated by a closed set of elements.
-
-        Args:
-            elements: element indices that form a subgroup; the order is kept.
-        Returns:
-            ``(subgroup, embedding)``: the subgroup, whose element ``i`` is the
-            parent's element ``embedding[i]``.
-        Raises:
-            ValueError: if the set does not contain the identity, is not closed
-                under multiplication, or does not contain the inverse of every
-                element.
-        '''
+        '''The subgroup generated by a closed set of elements. Args: elements: element indices that form a subgroup; the order is kept. Returns: ``(subgroup, embedding)``: the subgroup, whose element ``i`` is the parent's element ``embedding[i]``. Raises: ValueError: if the set does not contain the identity, is not closed under multiplication, or does not contain the inverse of every element.'''
         indices = [int(element) for element in elements]
         if len(set(indices)) != len(indices):
             raise ValueError("a subgroup cannot repeat an element")
@@ -631,10 +347,61 @@ class FiniteGroup:
             for second in indices:
                 product = self.multiply(first, second)
                 if product not in position:
-                    raise ValueError(f"the set is not closed: {first} * {second} = {product} "
-                                     f"is not in it")
+                    raise ValueError(f"the set is not closed: {first} * {second} = {product} is not in it")
             if self.inverse(first) not in position:
                 raise ValueError(f"the set does not contain the inverse of {first}")
         table = np.array([[position[self.multiply(first, second)] for second in indices]
                           for first in indices], dtype=int)
         return FiniteGroup(table), np.array(indices, dtype=int)
+
+
+def direct_product(first: 'FiniteGroup', second: 'FiniteGroup'
+                   ) -> tuple['FiniteGroup', np.ndarray, np.ndarray]:
+    '''The direct product of two finite groups. The elements are the pairs ``(i, j)``, in the order ``i * second.order + j``. The character table of the product is the table of the product group, computed like every other one; the factor maps say which element of each factor an element of the product is. Args: first: the first factor. second: the second factor. Returns: ``(group, first_index, second_index)``: the product group, the index in the first factor of every element, and the index in the second.'''
+    elements = [(i, j) for i in range(first.order) for j in range(second.order)]
+
+    def multiply(left, right):
+        return (first.multiply(left[0], right[0]), second.multiply(left[1], right[1]))
+
+    group, _ = group_from_elements(elements, multiply, lambda element: element)
+    first_index = np.repeat(np.arange(first.order), second.order)
+    second_index = np.tile(np.arange(second.order), first.order)
+    return group, first_index, second_index
+
+
+def central_extension(group: 'FiniteGroup', exponents: np.ndarray,
+                      order: int) -> tuple['FiniteGroup', int, int]:
+    '''The central extension of a finite group by a 2-cocycle. The cocycle is ``omega(g, h) = exp(2 pi i exponents[g, h] / order)``. The extension has the elements ``(g, m)`` with ``(g, m)(h, n) = (g h, m + n + exponents[g, h])``; the element ``(e, 1)`` is central and generates a cyclic group. The exponents are reduced to the exact order of the subgroup the cocycle generates, so a trivial cocycle gives the group back (with a one-element phase coordinate). Args: group: the group the cocycle is on. exponents: ``(n, n)`` integer array; entry ``[g, h]`` is the exponent of the cocycle, modulo *order*. order: a multiple of the order of the cocycle's values. Returns: ``(extension, central, exact)``: the extension group, the index of the central element ``(e, 1)``, and the exact order of the cocycle's values. Raises: ValueError: if the shape is wrong, or if the exponents are not a cocycle, ``omega(g, h) omega(gh, k) = omega(h, k) omega(g, hk)``.'''
+    from math import gcd
+
+    count = group.order
+    exponents = np.asarray(exponents, dtype=int) % order
+    if exponents.shape != (count, count):
+        raise ValueError(f"the cocycle has to be indexed by the group's elements: expected shape {(count, count)}, got {exponents.shape}")
+    # the exact order of the subgroup the cocycle generates
+    divisor = order
+    for value in exponents.ravel():
+        divisor = gcd(divisor, int(value))
+    exact = order // divisor
+    exponents = (exponents // divisor) % exact
+    # the cocycle condition, in the exponents mod exact
+    for first in range(count):
+        for second in range(count):
+            product = group.multiply(first, second)
+            for third in range(count):
+                left = (exponents[first, second] + exponents[product, third]) % exact
+                right = (exponents[second, third]
+                         + exponents[first, group.multiply(second, third)]) % exact
+                if left != right:
+                    raise ValueError(
+                        f"the exponents are not a cocycle: at ({first}, {second}, {third}) the two sides differ")
+
+    elements = [(element, phase) for element in range(count) for phase in range(exact)]
+
+    def multiply(left, right):
+        return (group.multiply(left[0], right[0]),
+                (left[1] + right[1] + int(exponents[left[0], right[0]])) % exact)
+
+    extension, _ = group_from_elements(elements, multiply, lambda element: element)
+    central = group.identity * exact + (1 % exact)
+    return extension, central, exact
