@@ -1,6 +1,4 @@
-'''Geometry: how the symmetry group acts on the lattice. This module answers the questions that need coordinates rather than characters: * what are the translations of the supercell, and what momentum labels do they carry (:class:`TranslationGroup`); * how does one operation move the momentum labels, and which operations leave a given label fixed (the little group); * which operations are symmetries of the finite lattice at all. Nothing here knows about the Hilbert space. The lattice rules are functions of an operation matrix and of the supercell basis, which is why they are free functions rather than methods of the group: the group is representation theory and must not depend on geometry.'''
-
-from __future__ import annotations
+'''Geometry of the finite lattice: the translation group and its momentum labels, the sites and their exact position lookup, and the affine operations of a space group.'''
 
 from itertools import product
 from typing import TYPE_CHECKING, Iterator, NamedTuple, Optional
@@ -17,7 +15,7 @@ if TYPE_CHECKING:                    # pragma: no cover - typing only
 # operation maps a site onto another site only up to a supercell-lattice vector
 _POS_TOL_DIGITS = 8
 class TranslationGroup:
-    '''Translation group G_tr = Z_{N1} × … × Z_{Nd}. Elements are integer tuples t = (t₁, …, t_d) with 0 ≤ tᵢ < Nᵢ. Irreducible representations are labelled by momentum tuples k = (k₁, …, k_d) in the Brillouin zone. Characters are purely combinatorial: χ_k(t) = exp(2πi · Σ_j k_j t_j / N_j).'''
+    '''The translations ``Z_N1 x ...`` of the supercell; their characters are the momentum labels.'''
     def __init__(self, Nvec: tuple[int, ...],
                  cell_vectors: np.ndarray):
         self.Nvec = Nvec
@@ -31,28 +29,28 @@ class TranslationGroup:
             yield ns
 
     def translation_vector(self, t: tuple[int, ...]) -> np.ndarray:
-        '''Real-space translation vector  Σ tᵢ aᵢ.'''
+        '''The Cartesian translation. Args: t -- translation label. Returns: ``sum t_i a_i``.'''
         return sum(ti * self.cell_vectors[i] for i, ti in enumerate(t))
 
     def all_momenta(self) -> list[tuple[int, ...]]:
-        '''All momentum labels in the Brillouin zone.'''
+        '''Every momentum label in the Brillouin zone. Returns: the list of labels.'''
         return list(self)
 
     def momentum_vector(self, k: tuple[int, ...],
                         reciprocal_basis: np.ndarray) -> np.ndarray:
-        '''Real-space momentum vector  k = Σ (kᵢ/Nᵢ) bᵢ.'''
+        '''The Cartesian momentum. Args: k -- momentum label; reciprocal_basis -- rows are the reciprocal vectors. Returns: ``sum (k_i/N_i) b_i``.'''
         return np.array(k) @ reciprocal_basis
 
     def character(self, k: tuple[int, ...],
                   t: tuple[int, ...]) -> complex:
-        '''χ_k(t) = exp(2πi · Σ_j k_j t_j / N_j).'''
+        '''The character of one momentum at one translation: ``chi_k(t) = exp(2*pi*i * sum k_j t_j / N_j)``. Args: k -- momentum label; t -- translation label. Returns: the phase.'''
         phase = 2.0 * np.pi * sum(kj * tj / Nj
                                    for kj, tj, Nj in zip(k, t, self.Nvec))
         return np.exp(1j * phase)
 
 
 def label_action(op: np.ndarray, supercell_vectors: np.ndarray) -> np.ndarray:
-    '''Integer action of *op* on the momentum labels. With ``A_i`` the supercell vectors (rows of *supercell_vectors*), an operation acts on the lattice as ``op A_i = Σ_j M[j, i] A_j`` and therefore maps the momentum label k (an integer tuple, in units of the supercell reciprocal vectors) to ``Mᵀ k``. Args: op: the operation matrix. supercell_vectors: ``(d, d)`` array whose *rows* are the supercell vectors. Returns: The integer matrix M. Raises: ValueError: if *op* does not preserve the supercell lattice, in which case it is not a symmetry of the finite lattice and the momentum labels are not defined.'''
+    '''Integer matrix moving the momentum labels under one operation: ``k -> M^T k``. Args: op -- a 2x2 operation; supercell_vectors -- rows are the supercell vectors. Returns: the integer matrix. Raises: ValueError if the operation does not preserve the supercell lattice.'''
     arr = np.asarray(op, dtype=float)
     cell = np.asarray(supercell_vectors, dtype=float)
     M = ((arr @ cell.T).T @ np.linalg.inv(cell)).T
@@ -63,13 +61,13 @@ def label_action(op: np.ndarray, supercell_vectors: np.ndarray) -> np.ndarray:
 
 
 class Lattice:
-    '''Geometry of the finite lattice: the supercell, its sites and an exact position lookup. Sites are addressed by their type and by their position modulo the supercell lattice, so a symmetry operation may land on any periodic image of a site and still be recognised.'''
+    '''The finite lattice: the supercell vectors, every site of the unit cell and an exact position lookup.'''
 
     def __init__(self,
                  supercell_info: list[tuple[np.ndarray, int]],
                  cell_info: dict[tuple[str, int], np.ndarray],
                  MAX_EXTENSION: int = 1):
-        '''Args: supercell_info: one ``(vector, multiplicity)`` pair per lattice direction; the supercell vectors are ``vector * multiplicity``. cell_info: position of every site inside the cell, keyed by ``(species, label)``. The species is the equivalence class a symmetry operation has to preserve -- two sites of the same species may be exchanged (the two sublattices of a honeycomb, say), two sites of different species may not. The label only has to make the key unique. MAX_EXTENSION: half-width of the periodically extended copy, kept for plotting only. Raises: TypeError: if a supercell vector is not a numpy array. ValueError: if the vectors have inconsistent dimensions, if a multiplicity is not a positive integer, or if two sites of the same type share a position.'''
+        '''Build the lattice. Args: supercell_info -- one ``(vector, multiplicity)`` pair per lattice direction; cell_info -- position of every site inside the cell, keyed by ``(species, label)``. Raises: ValueError if the vectors have inconsistent dimensions, if a multiplicity is not a positive integer, or if two sites of one species share a position.'''
         self.spatial_dim = len(supercell_info[0][0])
 
         if not all(isinstance(vec, np.ndarray) for vec, _ in supercell_info):
@@ -115,20 +113,20 @@ class Lattice:
                     (pos + np.array(n) @ self.supercell_vectors, s, idx))
 
     def position_key(self, pos: np.ndarray) -> tuple[float, ...]:
-        '''Fractional coordinates of *pos* in the supercell basis, modulo one cell. Args: pos: Cartesian position. Returns: The fractional coordinates, each reduced into ``[0, 1)`` and rounded to ``_POS_TOL_DIGITS`` decimals. Positions that differ by a supercell-lattice vector give the same key.'''
+        '''Fractional coordinates of one position. Args: pos -- Cartesian position. Returns: the coordinates in the supercell basis, each reduced to ``[0, 1)`` and rounded, so equal positions compare equal.'''
         frac = np.asarray(pos, dtype=float) @ np.linalg.inv(self.supercell_vectors)
         frac = frac - np.floor(frac + 1e-9)
         return tuple(np.round(frac, _POS_TOL_DIGITS))
 
     def site_index(self, pos: np.ndarray, s: str) -> int:
-        '''Index of the site of type *s* sitting at *pos*, modulo the supercell lattice. Args: pos: Cartesian position of a site, up to a supercell-lattice vector. s: site type. Raises: ValueError: if no site of type *s* sits at that position.'''
+        '''The site of one species at one position. Args: pos -- Cartesian position modulo the supercell; s -- the site's species. Returns: the site index. Raises: ValueError if no site of that species is there.'''
         key = (s, self.position_key(pos))
         if key not in self._site_lookup:
             raise ValueError(f"No site of type {s!r} at {np.asarray(pos).round(6).tolist()}.")
         return self._site_lookup[key]
 
-    def plot(self, ax: Optional[plt.Axes] = None, extend: bool = False) -> plt.Axes:
-        '''Plot the lattice. Args: ax: the axes to draw on; a new figure is made when None. extend: also draw the periodically extended copy. Returns: The axes.'''
+    def plot(self, ax: Optional['plt.Axes'] = None, extend: bool = False) -> 'plt.Axes':
+        '''Plot the periodically extended lattice. Args: ax -- the axes to draw on, or ``None`` for the current figure; extend -- draw the periodic copies too. Returns: the axes.'''
         import matplotlib.pyplot as plt      # only the plot needs it
 
         if ax is None:
@@ -147,7 +145,7 @@ class Lattice:
         return ax
 
     def set_center_at(self, center: int | np.ndarray):
-        '''Shift the origin to a site index or to a position. Args: center: index of a site, or a Cartesian position to put at the origin. Raises: ValueError: if the index is out of range.'''
+        '''Move the origin to a site or a position and rebuild the position lookup. Args: center -- a site index, or a Cartesian position.'''
         if isinstance(center, int):
             if not (0 <= center < self.size_of_unit_cell):
                 raise ValueError(f"Center index must be between 0 and {self.size_of_unit_cell-1}.")
@@ -163,28 +161,28 @@ class Lattice:
 
 
 class AffineAction(NamedTuple):
-    '''One element of the space group: x -> R x + t. ``translation`` is the translation of the operation in Cartesian coordinates, reduced modulo the unit-cell lattice. It vanishes for every element of a symmorphic space group; it is what makes a glide plane or a screw axis expressible, since such an operation is a rotation plus a non-lattice translation. Attributes: rotation: ``(d, d)`` orthogonal matrix. translation: ``(d,)`` translation, reduced modulo the supercell lattice.'''
+    '''One affine operation ``x -> R x + t``; the translation is Cartesian and reduced to the unit cell, zero for a symmorphic element.'''
     rotation: np.ndarray
     translation: np.ndarray
 
 
-def affine_from_matrix(op: np.ndarray, spatial_dim: int) -> AffineAction:
-    '''Build an element from the bare coordinate matrix stored by a point group. Args: op: a ``(d, d)`` rotation matrix. spatial_dim: expected spatial dimension. Returns: The element, with a zero translation. Raises: ValueError: if *op* does not have the expected shape.'''
-    arr = np.asarray(op, dtype=float)
-    if arr.shape != (spatial_dim, spatial_dim):
-        raise ValueError(
-            f"Transformation matrix must be of shape ({spatial_dim}, {spatial_dim}), got {arr.shape}.")
-    return AffineAction(arr, np.zeros(spatial_dim))
-
+    @staticmethod
+    def from_matrix(op: np.ndarray, spatial_dim: int) -> 'AffineAction':
+        '''An affine element with zero translation from a rotation. Args: op -- a 2x2 rotation; spatial_dim -- expected dimension. Returns: the affine element. Raises: ValueError if the shape is wrong.'''
+        arr = np.asarray(op, dtype=float)
+        if arr.shape != (spatial_dim, spatial_dim):
+            raise ValueError(
+                f"Transformation matrix must be of shape ({spatial_dim}, {spatial_dim}), got {arr.shape}.")
+        return AffineAction(arr, np.zeros(spatial_dim))
 
 def compose_affine(first: AffineAction, second: AffineAction) -> AffineAction:
-    '''``(R1,t1)(R2,t2) = (R1 R2, t1 + R1 t2)``.'''
+    '''The product of two affine elements: ``(R1,t1)(R2,t2) = (R1 R2, t1 + R1 t2)``. Args: first -- the element applied second; second -- the element applied first. Returns: the product.'''
     return AffineAction(first.rotation @ second.rotation,
                         first.translation + first.rotation @ second.translation)
 
 
 def site_map(action: AffineAction, lattice: Lattice) -> np.ndarray:
-    '''Permutation of the sites of *lattice*. Args: action: the geometric element. lattice: the lattice the operation acts on. Returns: ``image[i]``: the site that site ``i`` is mapped onto. Raises: ValueError: if the operation does not map the sites onto the sites, or if it maps two sites onto the same one -- either way it is not a symmetry of the finite lattice.'''
+    '''The image of every site under one affine operation. Args: action -- the affine element; lattice -- the lattice it acts on. Returns: integer array with the image of every site; raises if the operation does not permute the sites of the lattice.'''
     image = np.zeros(lattice.size_of_unit_cell, dtype=int)
     for pos, s, idx in lattice.unit_cell_idx:
         try:

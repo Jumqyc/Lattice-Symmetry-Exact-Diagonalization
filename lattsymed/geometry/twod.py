@@ -1,4 +1,4 @@
-'''The two-dimensional point groups: rotations and reflections by angle, the named cyclic and dihedral groups built from them, and the group a list of operations turns out to be.'''
+'''The two-dimensional point groups: rotations and reflections, and the named cyclic and dihedral groups.'''
 
 import numpy as np
 
@@ -7,14 +7,14 @@ from ..representation import PointGroup
 
 
 def rotation(rad: float) -> np.ndarray:
-    '''Create a 2D rotation matrix for a given angle in radians. Args: rad: The angle in radians to rotate. Returns: A 2x2 numpy array representing the rotation matrix.'''
+    '''The 2x2 rotation by one angle. Args: angle -- radians, counter-clockwise.'''
     c, s = np.cos(rad), np.sin(rad)
     return np.array([[c, -s],
                      [s,  c]])
 
 
 def reflection(rad: float) -> np.ndarray:
-    '''Create a 2D reflection matrix about an axis at angle `rad` from the x-axis. The reflection maps (x,y) to its mirror image across the line through the origin with direction angle `rad`. Args: rad: The angle (in radians) of the reflection axis from the x-axis. Returns: A 2x2 numpy array representing the reflection matrix (det = -1).'''
+    '''The 2x2 reflection about an axis. Args: rad -- angle of the axis from the x axis, in radians.'''
     c, s = np.cos(2 * rad), np.sin(2 * rad)
     return np.array([[c,  s],
                      [s, -c]])
@@ -25,36 +25,36 @@ def reflection(rad: float) -> np.ndarray:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def cyclic_operations(n: int) -> list[np.ndarray]:
-    '''The *n* rotations of C*n*. Args: n: the order of the rotation subgroup. Returns: The rotations by 2πk/n for k = 0, …, n−1.'''
+    '''The rotations of ``C_n``. Args: n -- order of the rotation subgroup, a positive integer. Returns: the *n* rotation matrices, by ``2*pi*k/n``.'''
     return [rotation(2 * np.pi * k / n) for k in range(n)]
 
 
 def dihedral_operations(n: int) -> list[np.ndarray]:
-    '''The *n* rotations and *n* reflections of D*n*. Args: n: the order of the rotation subgroup. Returns: The rotations by 2πk/n, then the reflections about the axes at πk/n.'''
+    '''The rotations and reflections of ``D_n``. Args: n -- order of the rotation subgroup. Returns: the *n* rotations followed by the *n* reflections about the axes at ``pi*k/n``.'''
     return cyclic_operations(n) + [reflection(np.pi * k / n) for k in range(n)]
 
 
 class CyclicGroup(PointGroup):
-    '''A cyclic group C*n*: *n* rotations and nothing else. Its irreps are *n* one-dimensional ones, ``'j0' … 'j{n-1}'``, with ``chi_j(r^m) = exp(2 pi i j m / n)``. The table is the numeric table of :class:`representation.PointGroup`; the names come from the power of the rotation generator.'''
+    '''A cyclic group ``C_n``: rotations only, irreps ``j0 .. j(n-1)``.'''
 
     _kind = 'cyclic'
 
     def __init__(self, operations: list[np.ndarray],
                  group: 'FiniteGroup | None' = None):
-        '''Args: operations: the rotations of the group, as matrices. group: the multiplication table, when it is already known. Raises: ValueError: if an operation is a reflection, or if the list is not a group.'''
+        '''Raise if the list contains a reflection or is not a group.'''
         super().__init__(operations, group)
         if self._reflections:
             raise ValueError("a cyclic group is made of rotations only")
 
 
 class DihedralGroup(PointGroup):
-    '''A dihedral group D*n*: *n* rotations and *n* reflections. Its irreps are ``'A1'``, ``'A2'`` (plus ``'B1'``, ``'B2'`` for even *n*) and the two-dimensional ``'E1' …``, with ``chi_{E_j}(r^m) = 2 cos(2 pi j m / n)`` on rotations and 0 on reflections. A reflection is written ``sigma = sigma_0 r^m`` with ``sigma_0`` the first reflection of the list; its character is ``(-1)^m`` for ``B1`` and ``-(-1)^m`` for ``B2``. The table is the numeric table of :class:`representation.PointGroup`; the names come from the characters at the rotation generator and at ``sigma_0``.'''
+    '''A dihedral group ``D_n``: irreps ``A1``, ``A2`` (``B1``, ``B2`` for even *n*) and the two-dimensional ``E_j``.'''
 
     _kind = 'dihedral'
 
     def __init__(self, operations: list[np.ndarray],
                  group: 'FiniteGroup | None' = None):
-        '''Args: operations: the rotations and reflections of the group, as matrices. group: the multiplication table, when it is already known. Raises: ValueError: if an operation is not a reflection or a rotation, or if the list is not a group.'''
+        '''Raise if the list has no reflection or is not a group.'''
         super().__init__(operations, group)
         if not self._reflections:
             raise ValueError("a dihedral group has reflections")
@@ -63,20 +63,20 @@ class DihedralGroup(PointGroup):
 
 
 def dihedral_of_order(n: int) -> DihedralGroup:
-    '''The dihedral group of order *2n*. Args: n: the order of its rotation subgroup. Returns: D*n*.'''
+    '''The dihedral group of order *2n*.'''
     return DihedralGroup(dihedral_operations(n))
 
 
 def group_of_subgroup(subgroup: 'FiniteGroup',
                       operations: list[np.ndarray]) -> PointGroup:
-    '''The point group of a subgroup whose table is already known. Args: subgroup: the multiplication table of the subgroup, its elements in the order of *operations*. operations: the operations of the subgroup, as matrices. Returns: The point group, with the given table and the conventional naming of its kind. Raises: ValueError: if the operations are not a realization of the table, or if the table is not that of a cyclic or dihedral group.'''
+    '''The point group of a subgroup whose table is already known.'''
     reflections = sum(1 for op in operations if np.linalg.det(np.asarray(op, dtype=float)) < 0)
     kind = CyclicGroup if reflections == 0 else DihedralGroup
     return kind(operations, subgroup)
 
 
 def group_of(operations: list[np.ndarray]) -> PointGroup:
-    '''The group a list of operations is, as the kind it turns out to be. Args: operations: the operations, as matrices. Returns: A :class:`CyclicGroup` or a :class:`DihedralGroup`.'''
+    '''The group of a list of operations, as the kind it turns out to be.'''
     reflections = sum(1 for op in operations if np.linalg.det(np.asarray(op, dtype=float)) < 0)
     return CyclicGroup(operations) if reflections == 0 else DihedralGroup(operations)
 
@@ -84,7 +84,7 @@ def group_of(operations: list[np.ndarray]) -> PointGroup:
 # ── C₂ ──────────────────────────────────────────────────────────────────────
 
 def C2() -> CyclicGroup:
-    '''Cyclic group of order 2: {E, C₂}. Irreps ------ ===== === ==== Irrep E C₂ ===== === ==== A 1 1 B 1 −1 ===== === ===='''
+    '''``C2``: the cyclic group of order 2, irreps ``A`` (trivial) and ``B`` (the rotation acts as -1).'''
     group = CyclicGroup(cyclic_operations(2))
     group._labels = {
         'A': 'j0',
@@ -94,7 +94,7 @@ def C2() -> CyclicGroup:
 
 
 def C3() -> CyclicGroup:
-    '''Cyclic group of order 3: {E, C₃, C₃²}. Irreps ------ ===== === ===== ====== Irrep E C₃ C₃² ===== === ===== ====== A 1 1 1 E₁ 1 ω ω² E₂ 1 ω² ω ===== === ===== ====== ω = exp(2πi/3).'''
+    '''``C3``: the cyclic group of order 3, irreps ``A``, ``E1`` and ``E2``.'''
     group = CyclicGroup(cyclic_operations(3))
     group._labels = {
         'A': 'j0',
@@ -105,7 +105,7 @@ def C3() -> CyclicGroup:
 
 
 def C4() -> CyclicGroup:
-    '''Cyclic group of order 4: {E, C₄, C₂, C₄³}. Irreps ------ ===== === ==== === ===== Irrep E C₄ C₂ C₄³ ===== === ==== === ===== A 1 1 1 1 B 1 −1 1 −1 E₁ 1 i −1 −i E₂ 1 −i −1 i ===== === ==== === ====='''
+    '''``C4``: the cyclic group of order 4, irreps ``A``, ``B``, ``E1`` and ``E2``.'''
     group = CyclicGroup(cyclic_operations(4))
     group._labels = {
         'A': 'j0',
@@ -117,7 +117,7 @@ def C4() -> CyclicGroup:
 
 
 def C6() -> CyclicGroup:
-    '''Cyclic group of order 6: {E, C₆, C₃, C₂, C₃², C₆⁵}. Irreps ------ ===== === ==== === === ===== ===== Irrep E C₆ C₃ C₂ C₃² C₆⁵ ===== === ==== === === ===== ===== A 1 1 1 1 1 1 B 1 −1 1 −1 1 −1 E₁ 1 ω ω² −1 ω⁴ ω⁵ E₂ 1 ω² ω⁴ 1 ω² ω⁴ E₁* 1 ω⁵ ω⁴ −1 ω² ω E₂* 1 ω⁴ ω² 1 ω⁴ ω² ===== === ==== === === ===== ===== ω = exp(πi/3).'''
+    '''``C6``: the cyclic group of order 6, irreps ``A``, ``B``, ``E1``, ``E2``, ``E1*`` and ``E2*``.'''
     group = CyclicGroup(cyclic_operations(6))
     group._labels = {
         'A': 'j0',
@@ -131,7 +131,7 @@ def C6() -> CyclicGroup:
 
 
 def D3() -> DihedralGroup:
-    '''Dihedral group of order 6: {E, C₃, C₃², 3×σ}. Conjugacy classes: {E}, {C₃, C₃²}, {all 3 reflections}. ===== === ====== ======= Irrep E 2 C₃ 3 σ ===== === ====== ======= A₁ 1 1 1 A₂ 1 1 −1 E 2 −1 0 ===== === ====== ======='''
+    '''``D3``: the dihedral group of order 6, irreps ``A1``, ``A2`` and the doublet ``E``.'''
     group = DihedralGroup(dihedral_operations(3))
     group._labels = {
         'A1': 'A1',
@@ -142,7 +142,7 @@ def D3() -> DihedralGroup:
 
 
 def D4() -> DihedralGroup:
-    '''Dihedral group of order 8: {E, C₄, C₂, C₄³, σᵥ, σᵥ′, σ_d, σ_d′}. Conjugacy classes: {E}, {C₂}, {C₄, C₄³}, {σᵥ, σᵥ′}, {σ_d, σ_d′}. ===== === === ====== ======= ======= Irrep E C₂ 2 C₄ 2 σᵥ 2 σ_d ===== === === ====== ======= ======= A₁ 1 1 1 1 1 A₂ 1 1 1 −1 −1 B₁ 1 1 −1 1 −1 B₂ 1 1 −1 −1 1 E 2 −2 0 0 0 ===== === === ====== ======= ======='''
+    '''``D4``: the dihedral group of order 8, irreps ``A1``, ``A2``, ``B1``, ``B2`` and the doublet ``E``.'''
     group = DihedralGroup(dihedral_operations(4))
     group._labels = {
         'A1': 'A1',
@@ -155,7 +155,7 @@ def D4() -> DihedralGroup:
 
 
 def D6() -> DihedralGroup:
-    '''Dihedral group of order 12: 6 rotations + 6 reflections. Conjugacy classes: {E}, {C₂}, {C₃, C₃²}, {C₆, C₆⁵}, {3 σᵥ through vertices}, {3 σ_d through edges}. ===== === === ====== ====== ===== ===== Irrep E C₂ 2 C₃ 2 C₆ 3 σᵥ 3 σ_d ===== === === ====== ====== ===== ===== A₁ 1 1 1 1 1 1 A₂ 1 1 1 1 −1 −1 B₁ 1 −1 1 −1 1 −1 B₂ 1 −1 1 −1 −1 1 E₁ 2 −2 −1 1 0 0 E₂ 2 2 −1 −1 0 0 ===== === === ====== ====== ===== ====='''
+    '''``D6``: the dihedral group of order 12, irreps ``A1``, ``A2``, ``B1``, ``B2``, ``E1`` and ``E2``.'''
     group = DihedralGroup(dihedral_operations(6))
     group._labels = {
         'A1': 'A1',

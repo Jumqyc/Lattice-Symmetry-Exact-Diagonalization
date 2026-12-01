@@ -33,7 +33,7 @@ def build_heisenberg_model() -> Model:
 
 
 def momentum_spectrum(model, sztot=None) -> np.ndarray:
-    '''The whole spectrum through the momentum sectors alone. Args: model: the model. sztot: total charge, or None for the whole space. Returns: The eigenvalues, ascending, with the momentum projection applied and the point group not resolved: every momentum sector is one block.'''
+    '''The whole spectrum through the momentum sectors alone.'''
     basis = kernel.basis_of(model, sztot)
     terms = kernel.coupling_terms(model)
     translations = kernel.translations(model)
@@ -54,7 +54,7 @@ def momentum_spectrum(model, sztot=None) -> np.ndarray:
 
 def report(name: str, found: np.ndarray, want: np.ndarray, tol: float = 1e-10,
            verbose: bool = True) -> bool:
-    '''Compare two spectra and print the result. Args: name: label for the line. found: the spectrum under test. want: the reference spectrum. tol: tolerance on the largest difference. Returns: True if the spectra agree.'''
+    '''Compare two spectra and return whether they agree within *tol*.'''
     if len(found) != len(want):
         if verbose:
             print(f'  FAIL {name}: {len(found)} eigenvalues against {len(want)}')

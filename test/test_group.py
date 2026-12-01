@@ -7,8 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 
 from lattsymed.geometry import twod
-from lattsymed.group import (FiniteGroup, central_extension, direct_product,
-                             group_from_elements, group_from_generators)
+from lattsymed.group import FiniteGroup
 from lattsymed.lattice_action import label_action
 from lattsymed.representation import _op_key
 
@@ -42,7 +41,7 @@ def rotation_power(n: int, op: np.ndarray) -> int:
 
 def reference_character(kind: str, n: int, label: str, op: np.ndarray,
                         mirror: np.ndarray | None) -> complex:
-    '''The character of one irrep of C*n* or D*n* at one operation. Args: kind: ``'cyclic'`` or ``'dihedral'``. n: the order of the rotation subgroup. label: the generic label of the irrep (``'j0'``, ``'A1'``, ``'E1'``, ...). op: the operation. mirror: the first reflection of the group, for the dihedral case. Returns: The character.'''
+    '''The character of one irrep of C*n* or D*n* at one operation, from the formulas.'''
     if kind == 'cyclic':
         return np.exp(2j * np.pi * int(label[1:]) * rotation_power(n, op) / n)
     if np.linalg.det(op) > 0:
@@ -65,14 +64,14 @@ def reference_character(kind: str, n: int, label: str, op: np.ndarray,
 
 
 def kind_of(operations: list[np.ndarray]) -> tuple[str, int]:
-    '''The kind of a plane point group and the order of its rotation subgroup. Args: operations: the operations of the group. Returns: ``(kind, n)``: ``'cyclic'`` or ``'dihedral'``, and the rotation order.'''
+    '''The kind (cyclic or dihedral) and rotation order of a plane point group.'''
     reflections = sum(1 for op in operations if np.linalg.det(op) < 0)
     rotations = len(operations) - reflections
     return ('dihedral' if reflections else 'cyclic'), rotations
 
 
 def deviation(group, kind: str, n: int, operations, labels, generic) -> float:
-    '''Largest deviation of a group's characters from the reference formulas. Args: group: the group. kind: ``'cyclic'`` or ``'dihedral'``. n: the order of the rotation subgroup. operations: the operations in the group's element order. labels: the labels to check. generic: the generic label of each label, in the same order. Returns: The largest deviation.'''
+    '''Largest deviation of a group's characters from the reference formulas.'''
     mirror = next((op for op in operations if np.linalg.det(op) < 0), None)
     worst = 0.0
     for label, name in zip(labels, generic):
@@ -83,7 +82,7 @@ def deviation(group, kind: str, n: int, operations, labels, generic) -> float:
 
 
 def generic_labels(kind: str, n: int) -> list[str]:
-    '''The generic irrep labels of C*n* or D*n*, independently of any naming layer. Args: kind: ``'cyclic'`` or ``'dihedral'``. n: the order of the rotation subgroup. Returns: The labels.'''
+    '''The generic irrep labels of C*n* or D*n*, independently of the named group.'''
     if kind == 'cyclic':
         return [f'j{power}' for power in range(n)]
     labels = ['A1', 'A2']
@@ -93,7 +92,7 @@ def generic_labels(kind: str, n: int) -> list[str]:
 
 
 def core_deviation(group: FiniteGroup, kind: str, n: int, operations) -> float:
-    '''Largest deviation of a group core's characters from the reference formulas. The core labels its rows canonically, so the rows are matched as a multiset; the naming of the rows is the realization layer's job, checked elsewhere. Args: group: the finite group; its elements are the indices of *operations*. kind: ``'cyclic'`` or ``'dihedral'``. n: the order of the rotation subgroup. operations: the concrete operations in the group's element order. Returns: The largest deviation, or infinity if a reference row has no match.'''
+    '''Largest deviation of a group core's characters from the reference formulas.'''
     operations = list(operations)
     mirror = next((op for op in operations if np.linalg.det(op) < 0), None)
     expected = [np.array([reference_character(kind, n, label, op, mirror)
@@ -145,8 +144,8 @@ def test_closure(verbose: bool = True) -> bool:
     '''The closure of generators is a group with the same table as its kind.'''
     quarter = twod.rotation(np.pi / 2)
     mirror = twod.reflection(0.0)
-    c4, c4_elements = group_from_generators([quarter], product, _op_key)
-    d4, d4_elements = group_from_generators([quarter, mirror], product, _op_key)
+    c4, c4_elements = FiniteGroup.from_generators([quarter], product, _op_key)
+    d4, d4_elements = FiniteGroup.from_generators([quarter, mirror], product, _op_key)
     ok = c4.order == 4 and d4.order == 8
     ok = ok and core_deviation(c4, 'cyclic', 4, c4_elements) < 1e-10
     ok = ok and core_deviation(d4, 'dihedral', 4, d4_elements) < 1e-10
@@ -158,7 +157,7 @@ def test_closure(verbose: bool = True) -> bool:
 def test_subgroup(verbose: bool = True) -> bool:
     '''A subgroup keeps the parent's elements and its own table.'''
     parent = list(twod.C6())
-    c6, _ = group_from_elements(parent, product, _op_key)
+    c6, _ = FiniteGroup.from_elements(parent, product, _op_key)
     subgroup, embedding = c6.subgroup([0, 2, 4])
     operations = [parent[element] for element in embedding]
     worst = core_deviation(subgroup, 'cyclic', 3, operations)
@@ -184,7 +183,7 @@ def test_little_groups(verbose: bool = True) -> bool:
                               if np.array_equal(
                                   (label_action(op, vectors).T @ np.array([k1, k2])) % counts,
                                   np.array([k1, k2]) % counts)]
-                subgroup, elements = group_from_elements(operations, product, _op_key)
+                subgroup, elements = FiniteGroup.from_elements(operations, product, _op_key)
                 kind, n = kind_of(operations)
                 deviation_here = core_deviation(subgroup, kind, n, elements)
                 ok = ok and deviation_here < 1e-10
@@ -255,12 +254,12 @@ def test_validation(verbose: bool = True) -> bool:
         else:
             failures.append(f'accepted a table where {why}')
     try:
-        group_from_elements([np.eye(2), twod.rotation(np.pi / 4)], product, _op_key)
+        FiniteGroup.from_elements([np.eye(2), twod.rotation(np.pi / 4)], product, _op_key)
     except ValueError:
         pass
     else:
         failures.append('accepted a list that is not closed')
-    c4, _ = group_from_elements(list(twod.C4()), product, _op_key)
+    c4, _ = FiniteGroup.from_elements(list(twod.C4()), product, _op_key)
     for elements, why in (([1, 2], 'no identity'), ([0, 1], 'not closed'),
                           ([0, 1, 2, 2], 'a repeated element')):
         try:
@@ -279,7 +278,7 @@ def test_constructions(verbose: bool = True) -> bool:
     '''The group-layer constructions: the direct product and the central extension. C2 x C3 is cyclic of order 6, so its six irreps are one-dimensional and every product character is the product of a character of C2 and one of C3. The central extension of C2 by the cocycle with ``omega(g, g) = -1`` is the cyclic group of order 4: the generator's square is the central element, and the trivial cocycle gives the group back.'''
     c2 = FiniteGroup(np.array([[0, 1], [1, 0]]))
     c3 = FiniteGroup(np.array([[0, 1, 2], [1, 2, 0], [2, 0, 1]]))
-    product_group, first_index, second_index = direct_product(c2, c3)
+    product_group, first_index, second_index = FiniteGroup.direct_product(c2, c3)
     order = product_group.order == 6
     factors = (np.array_equal(first_index, [0, 0, 0, 1, 1, 1])
                and np.array_equal(second_index, [0, 1, 2, 0, 1, 2]))
@@ -298,14 +297,14 @@ def test_constructions(verbose: bool = True) -> bool:
     product_ok = order and factors and dimensions and characters == expected
 
     exponents = np.array([[0, 0], [0, 1]])
-    extension, central, exact = central_extension(c2, exponents, 2)
+    extension, central, exact = FiniteGroup.central_extension(c2, exponents, 2)
     generator = 2                                  # the element (1, 0)
     square = extension.multiply(generator, generator)
     fourth = extension.multiply(square, square)
     extension_ok = (extension.order == 4 and exact == 2 and central == 1
                     and square == central and fourth == extension.identity)
 
-    flat, flat_central, flat_exact = central_extension(c2, np.zeros((2, 2), int), 2)
+    flat, flat_central, flat_exact = FiniteGroup.central_extension(c2, np.zeros((2, 2), int), 2)
     trivial_ok = (flat_exact == 1 and flat.order == 2
                   and flat_central == c2.identity)
 
@@ -317,7 +316,7 @@ def test_constructions(verbose: bool = True) -> bool:
 
 def test_trivial(verbose: bool = True) -> bool:
     '''The trivial group has one element and one character.'''
-    group, elements = group_from_elements([np.eye(2)], product, _op_key)
+    group, elements = FiniteGroup.from_elements([np.eye(2)], product, _op_key)
     ok = (group.order == 1 and group.identity == 0
           and list(group.character_table()) == ['0']
           and group.irrep_dim('0') == 1

@@ -18,8 +18,8 @@ import reference
 from lattsymed.model import Coupling, Model
 from lattsymed.model import (action_on_state, circle_doublet, compose_site,
                              from_lattice_action)
-from lattsymed.lattice_action import (AffineAction, Lattice, affine_from_matrix,
-                                      compose_affine, label_action, site_map)
+from lattsymed.lattice_action import (AffineAction, Lattice, compose_affine,
+                                      label_action, site_map)
 from lattsymed.spacegroup import SpaceGroup
 
 X = np.array([[0., 1.], [1., 0.]], dtype=complex)
@@ -350,7 +350,7 @@ def test_multi_site_cells(verbose: bool = True) -> bool:
     permutation = from_lattice_action(glide, lattice)
     accepted = np.array_equal(compose_site(permutation, permutation),
                               np.arange(lattice.size_of_unit_cell))
-    affine_identity = affine_from_matrix(np.eye(2), 2)
+    affine_identity = AffineAction.from_matrix(np.eye(2), 2)
     affine_model = Model(2, [(np.array([1., 0.]), 4), (np.array([0., 1.]), 1)], cell,
                          point_group=[affine_identity, glide])
     accepted_by_model = len(affine_model._operations) == 2
@@ -363,7 +363,7 @@ def test_multi_site_cells(verbose: bool = True) -> bool:
     # read as a translation by the old centre
     lattice = Lattice([(a1, 3), (a2, 3)], {('A', 0): np.zeros(2)})
     lattice.set_center_at(4)
-    identity = site_map(affine_from_matrix(np.eye(2), 2), lattice)
+    identity = site_map(AffineAction.from_matrix(np.eye(2), 2), lattice)
     centred = np.array_equal(identity, np.arange(lattice.size_of_unit_cell))
     ok &= centred
     if verbose:
@@ -494,7 +494,7 @@ def test_affine_space_group(verbose: bool = True) -> bool:
     a2 = np.array([0., 1.])
     cell = {('C', 0): np.array([0., 0.]), ('C', 1): np.array([0., 0.5])}
     glide = AffineAction(np.array([[-1., 0.], [0., 1.]]), np.array([0., 0.5]))
-    identity = affine_from_matrix(np.eye(2), 2)
+    identity = AffineAction.from_matrix(np.eye(2), 2)
     up = np.array([[0., 0.], [1., 0.]])
     down = up.T
 
@@ -542,7 +542,7 @@ def test_space_group(verbose: bool = True) -> bool:
     a2 = np.array([0., 1.])
     cell = {('C', 0): np.array([0., 0.]), ('C', 1): np.array([0., 0.5])}
     glide = AffineAction(np.array([[-1., 0.], [0., 1.]]), np.array([0., 0.5]))
-    identity = affine_from_matrix(np.eye(2), 2)
+    identity = AffineAction.from_matrix(np.eye(2), 2)
     model = Model(2, [(a1, 2), (a2, 2)], cell, point_group=[identity, glide])
     extension = model.space_group
     accepted = extension.check() is None

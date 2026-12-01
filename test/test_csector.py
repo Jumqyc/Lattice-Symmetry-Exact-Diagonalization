@@ -112,7 +112,7 @@ def to_scipy(matrix) -> csr_matrix:
 # ── the checks ────────────────────────────────────────────────────────────────
 
 def sector_of(model: Model, sztot, k: tuple[int, ...]):
-    '''The orbit labels, character and adapted vectors of one sector. Args: model: the model. sztot: total charge, or None. k: the momentum label. Returns: ``(basis, sector, characters, vectors)`` for the trivial irrep, which is all a test of the operator needs.'''
+    '''The sector map, character and adapted vectors of one momentum.'''
     basis = cxx_basis(model, sztot)
     translations = [cxx_translation(model, t) for t in model.tr_group]
     characters = [complex(model.tr_group.character(k, t)) for t in model.tr_group]

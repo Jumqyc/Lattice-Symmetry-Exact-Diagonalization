@@ -102,7 +102,7 @@ def test_sector_specs(model: Model, label: str, tol: float = 1e-10,
 
 def test_orthogonality(model: Model, label: str, tol: float = 1e-10,
                        verbose: bool = True) -> bool:
-    '''Orthogonality, completeness and dimension of the induced characters. Args: model: the lattice. label: name used in the log. tol: absolute tolerance on the inner products. verbose: print the result. Returns: True if all checks passed.'''
+    '''Orthogonality, completeness and dimension of the induced characters.'''
     ops = list(model.point_group)
     order = len(model.tr_group) * len(ops)
     # one momentum per star
